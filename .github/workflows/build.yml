@@ -38,7 +38,16 @@ jobs:
       - name: Build APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
+          ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
+          python3 -c '
+          import pathlib, buildozer.targets.android as ba
+          p = pathlib.Path(ba.__file__)
+          txt = p.read_text()
+          txt = txt.replace("38.0.0rc1", "33.0.2")
+          p.write_text(txt)
+          '
           yes | buildozer android debug
 
       - name: Upload APK
