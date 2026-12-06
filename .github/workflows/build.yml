@@ -97,6 +97,16 @@ jobs:
                       txt_out = "import pathlib\n" + txt_out
                   thorvg_init.write_text(txt_out)
                   print("Patched cleanly:", thorvg_init)
+
+          for p4a_dir in [p for p in roots if p.exists()] + list(pathlib.Path("/home/runner").glob("**/python-for-android")):
+              for py_file in p4a_dir.rglob("*.py"):
+                  txt = py_file.read_text(errors="ignore")
+                  if "--only-binary=:all:" in txt or "--dry-run" in txt:
+                      new_txt = txt.replace("\"--only-binary=:all:\",", "").replace("\"--dry-run\",", "")
+                      new_txt = new_txt.replace("\x27--only-binary=:all:\x27,", "").replace("\x27--dry-run\x27,", "")
+                      if new_txt != txt:
+                          py_file.write_text(new_txt)
+                          print("Patched wheel check:", py_file)
           '
           buildozer android debug < /dev/null
 
