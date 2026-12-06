@@ -14,6 +14,9 @@ orientation = portrait
 fullscreen = 0
 
 android.permissions = INTERNET
+android.api = 33
+android.minapi = 21
+android.build_tools = 33.0.2
 
 [buildozer]
 
