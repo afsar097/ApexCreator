@@ -22,9 +22,9 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: apex-buildozer-v4-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
+          key: apex-buildozer-v5-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
           restore-keys: |
-            apex-buildozer-v4-
+            apex-buildozer-v5-
 
       - name: Install system packages and Buildozer
         run: |
@@ -75,7 +75,7 @@ jobs:
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
           python3 - << 'PYEOF'
-          import pathlib, stat, subprocess, threading, time
+          import os, pathlib, stat, subprocess, threading, time
 
           stop_flag = threading.Event()
 
@@ -102,17 +102,23 @@ jobs:
               for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
                   if not base.exists():
                       continue
-                  for p in base.rglob("pip*"):
-                      if p.name in ("pip", "pip3") and p.is_file() and not p.is_symlink():
-                          if not p.name.endswith(".real") and not (p.parent / (p.name + ".real")).exists():
-                              real_p = p.parent / (p.name + ".real")
-                              try:
-                                  p.rename(real_p)
-                                  content = wrapper_template.replace("REAL_PIP_PLACEHOLDER", str(real_p))
-                                  p.write_text(content)
-                                  p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-                              except OSError:
-                                  pass
+                  for root, dirs, files in os.walk(base, followlinks=False):
+                      for fname in files:
+                          if fname not in ("pip", "pip3"):
+                              continue
+                          p = pathlib.Path(root) / fname
+                          real_p = p.parent / (fname + ".real")
+                          if real_p.exists():
+                              continue
+                          try:
+                              resolved = str(p.resolve()) if p.is_symlink() else None
+                              p.rename(real_p)
+                              target_exec = resolved if (resolved and os.path.exists(resolved) and resolved != str(p)) else str(real_p)
+                              content = wrapper_template.replace("REAL_PIP_PLACEHOLDER", target_exec)
+                              p.write_text(content)
+                              p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                          except OSError:
+                              pass
 
           def patch_thorvg():
               for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
