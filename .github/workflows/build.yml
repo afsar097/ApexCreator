@@ -16,6 +16,16 @@ jobs:
         with:
           python-version: '3.10'
 
+      - name: Cache Buildozer & SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: apex-buildozer-v1-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
+          restore-keys: |
+            apex-buildozer-v1-
+
       - name: Install system packages and Buildozer
         run: |
           sudo apt-get update
@@ -25,126 +35,121 @@ jobs:
       - name: Install Android SDK & Build Tools 33.0.2
         run: |
           SDK_ROOT="/home/runner/.buildozer/android/platform/android-sdk"
-          mkdir -p /tmp/sdk-tmp "$SDK_ROOT/cmdline-tools" "$SDK_ROOT/tools/bin"
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/sdk-tmp/cmdline-tools.zip
-          unzip -q /tmp/sdk-tmp/cmdline-tools.zip -d /tmp/sdk-tmp
-          rm -rf "$SDK_ROOT/cmdline-tools/latest"
-          mv /tmp/sdk-tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-          ln -sfn "$SDK_ROOT/cmdline-tools/latest/lib" "$SDK_ROOT/tools/lib"
+          if [ ! -d "$SDK_ROOT/platforms/android-33" ] || [ ! -d "$SDK_ROOT/build-tools/33.0.2" ]; then
+            mkdir -p /tmp/sdk-tmp "$SDK_ROOT/cmdline-tools" "$SDK_ROOT/tools/bin"
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/sdk-tmp/cmdline-tools.zip
+            unzip -q /tmp/sdk-tmp/cmdline-tools.zip -d /tmp/sdk-tmp
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/sdk-tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            ln -sfn "$SDK_ROOT/cmdline-tools/latest/lib" "$SDK_ROOT/tools/lib"
 
-          REAL_SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          mv "$REAL_SDKM" "$REAL_SDKM.real"
-          chmod +x "$REAL_SDKM.real"
+            REAL_SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            mv "$REAL_SDKM" "$REAL_SDKM.real"
+            chmod +x "$REAL_SDKM.real"
 
-          cat << EOF > "$SDK_ROOT/tools/bin/sdkmanager"
-          #!/usr/bin/env bash
-          export JAVA_HOME="\${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
-          ARGS=()
-          for arg in "\$@"; do
-            if [ "\$arg" = "build-tools;38.0.0rc1" ]; then
-              ARGS+=("build-tools;33.0.2")
-            else
-              ARGS+=("\$arg")
-            fi
-          done
-          exec "$REAL_SDKM.real" "\${ARGS[@]}"
-          EOF
-          chmod +x "$SDK_ROOT/tools/bin/sdkmanager"
-          cp "$SDK_ROOT/tools/bin/sdkmanager" "$REAL_SDKM"
-          chmod +x "$REAL_SDKM"
+            cat << EOF > "$SDK_ROOT/tools/bin/sdkmanager"
+            #!/usr/bin/env bash
+            export JAVA_HOME="\${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
+            ARGS=()
+            for arg in "\$@"; do
+              if [ "\$arg" = "build-tools;38.0.0rc1" ]; then
+                ARGS+=("build-tools;33.0.2")
+              else
+                ARGS+=("\$arg")
+              fi
+            done
+            exec "$REAL_SDKM.real" "\${ARGS[@]}"
+            EOF
+            chmod +x "$SDK_ROOT/tools/bin/sdkmanager"
+            cp "$SDK_ROOT/tools/bin/sdkmanager" "$REAL_SDKM"
+            chmod +x "$REAL_SDKM"
 
-          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
-          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+            yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+            yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+          fi
 
       - name: Patch python-for-android recipes & Build APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
-          PATH: /tmp/bin-wrap:/usr/local/bin:/usr/bin:/bin
         run: |
-          mkdir -p /tmp/bin-wrap
-          REAL_PIP="$(which -a pip3 | grep -v '^/tmp/bin-wrap/' | head -n 1)"
-          cat << EOF > /tmp/bin-wrap/pip3
-          #!/usr/bin/env bash
+          python3 -c '
+          import pathlib, stat, subprocess, threading, time
+
+          stop_flag = threading.Event()
+
+          def wrap_pips():
+              for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
+                  if not base.exists():
+                      continue
+                  for p in base.rglob("pip*"):
+                      if p.name in ("pip", "pip3") and p.is_file() and not p.is_symlink():
+                          if not p.name.endswith(".real") and not (p.parent / (p.name + ".real")).exists():
+                              real_p = p.parent / (p.name + ".real")
+                              try:
+                                  p.rename(real_p)
+                                  wrapper = f"""#!/usr/bin/env bash
           CLEAN_ARGS=()
-          for arg in "\$@"; do
-            case "\$arg" in
+          for arg in "$@"; do
+            case "$arg" in
               --only-binary=:all:|--dry-run)
                 ;;
               *)
-                CLEAN_ARGS+=("\$arg")
+                CLEAN_ARGS+=("$arg")
                 ;;
             esac
           done
-          exec "${REAL_PIP}" "\${CLEAN_ARGS[@]}"
-          EOF
-          chmod +x /tmp/bin-wrap/pip3
-          ln -sf /tmp/bin-wrap/pip3 /tmp/bin-wrap/pip
+          exec "{real_p}" "${{CLEAN_ARGS[@]}}"
+          """
+                                  p.write_text(wrapper)
+                                  p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                              except OSError:
+                                  pass
 
-          python3 -c '
-          import pathlib, subprocess
+          def patch_thorvg():
+              for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
+                  if not base.exists():
+                      continue
+                  for thorvg_init in base.rglob("recipes/libthorvg/__init__.py"):
+                      try:
+                          lines = thorvg_init.read_text().splitlines(keepends=True)
+                          out = []
+                          changed = False
+                          for line in lines:
+                              if "clang_lib_dir = glob(pattern)[0]" in line:
+                                  ind = line[:len(line) - len(line.lstrip(" "))]
+                                  out.append(f"{ind}_m = glob(pattern)\\n")
+                                  out.append(f"{ind}if not _m:\\n")
+                                  out.append(f"{ind}    _m = [str(p.parent) for p in pathlib.Path(\"/home/runner\").rglob(\"libomp.so\")]\\n")
+                                  out.append(f"{ind}clang_lib_dir = _m[0] if _m else \"\"\\n")
+                                  changed = True
+                              else:
+                                  out.append(line)
+                          if changed:
+                              txt_out = "".join(out)
+                              if "import pathlib" not in txt_out:
+                                  txt_out = "import pathlib\\n" + txt_out
+                              thorvg_init.write_text(txt_out)
+                      except OSError:
+                          pass
 
-          roots = [
-              pathlib.Path("/home/runner/.buildozer/android/platform/python-for-android"),
-              pathlib.Path.cwd() / ".buildozer/android/platform/python-for-android",
-          ]
-          for p4a_base in roots:
-              if not p4a_base.exists():
-                  p4a_base.parent.mkdir(parents=True, exist_ok=True)
-                  subprocess.run(
-                      ["git", "clone", "--depth=1", "-b", "develop", "https://github.com/kivy/python-for-android.git", str(p4a_base)],
-                      check=False
-                  )
+          def watcher():
+              while not stop_flag.is_set():
+                  wrap_pips()
+                  patch_thorvg()
+                  time.sleep(2)
 
-          for thorvg_init in pathlib.Path("/home/runner").rglob("recipes/libthorvg/__init__.py"):
-              lines = thorvg_init.read_text().splitlines(keepends=True)
-              out = []
-              changed = False
-              for line in lines:
-                  if "clang_lib_dir = glob(pattern)[0]" in line:
-                      ind = line[:len(line) - len(line.lstrip(" "))]
-                      out.append(f"{ind}_m = glob(pattern)\n")
-                      out.append(f"{ind}if not _m:\n")
-                      out.append(f"{ind}    _m = [str(p.parent) for p in pathlib.Path(\"/home/runner\").rglob(\"libomp.so\")]\n")
-                      out.append(f"{ind}clang_lib_dir = _m[0] if _m else \"\"\n")
-                      changed = True
-                  else:
-                      out.append(line)
-              if changed:
-                  txt_out = "".join(out)
-                  if "import pathlib" not in txt_out:
-                      txt_out = "import pathlib\n" + txt_out
-                  thorvg_init.write_text(txt_out)
-                  print("Patched cleanly:", thorvg_init)
+          t = threading.Thread(target=watcher, daemon=True)
+          t.start()
+          try:
+              res = subprocess.run(["buildozer", "android", "debug"], stdin=subprocess.DEVNULL)
+              rc = res.returncode
+          finally:
+              stop_flag.set()
+              t.join(timeout=5)
+          raise SystemExit(rc)
           '
-
-          buildozer android debug < /dev/null || true
-
-          python3 -c '
-          import pathlib
-          for thorvg_init in pathlib.Path("/home/runner").rglob("recipes/libthorvg/__init__.py"):
-              lines = thorvg_init.read_text().splitlines(keepends=True)
-              out = []
-              changed = False
-              for line in lines:
-                  if "clang_lib_dir = glob(pattern)[0]" in line:
-                      ind = line[:len(line) - len(line.lstrip(" "))]
-                      out.append(f"{ind}_m = glob(pattern)\n")
-                      out.append(f"{ind}if not _m:\n")
-                      out.append(f"{ind}    _m = [str(p.parent) for p in pathlib.Path(\"/home/runner\").rglob(\"libomp.so\")]\n")
-                      out.append(f"{ind}clang_lib_dir = _m[0] if _m else \"\"\n")
-                      changed = True
-                  else:
-                      out.append(line)
-              if changed:
-                  txt_out = "".join(out)
-                  if "import pathlib" not in txt_out:
-                      txt_out = "import pathlib\n" + txt_out
-                  thorvg_init.write_text(txt_out)
-          '
-
-          buildozer android debug < /dev/null
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
