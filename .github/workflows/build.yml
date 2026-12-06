@@ -22,9 +22,9 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: apex-buildozer-v1-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
+          key: apex-buildozer-v2-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
           restore-keys: |
-            apex-buildozer-v1-
+            apex-buildozer-v2-
 
       - name: Install system packages and Buildozer
         run: |
@@ -48,18 +48,18 @@ jobs:
             chmod +x "$REAL_SDKM.real"
 
             cat << EOF > "$SDK_ROOT/tools/bin/sdkmanager"
-            #!/usr/bin/env bash
-            export JAVA_HOME="\${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
-            ARGS=()
-            for arg in "\$@"; do
-              if [ "\$arg" = "build-tools;38.0.0rc1" ]; then
-                ARGS+=("build-tools;33.0.2")
-              else
-                ARGS+=("\$arg")
-              fi
-            done
-            exec "$REAL_SDKM.real" "\${ARGS[@]}"
-            EOF
+          #!/usr/bin/env bash
+          export JAVA_HOME="\${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
+          ARGS=()
+          for arg in "\$@"; do
+            if [ "\$arg" = "build-tools;38.0.0rc1" ]; then
+              ARGS+=("build-tools;33.0.2")
+            else
+              ARGS+=("\$arg")
+            fi
+          done
+          exec "$REAL_SDKM.real" "\${ARGS[@]}"
+          EOF
             chmod +x "$SDK_ROOT/tools/bin/sdkmanager"
             cp "$SDK_ROOT/tools/bin/sdkmanager" "$REAL_SDKM"
             chmod +x "$REAL_SDKM"
@@ -74,10 +74,24 @@ jobs:
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
-          python3 -c '
+          python3 - << 'PYEOF'
           import pathlib, stat, subprocess, threading, time
 
           stop_flag = threading.Event()
+
+          wrapper_template = """#!/usr/bin/env bash
+          CLEAN_ARGS=()
+          for arg in "$@"; do
+            case "$arg" in
+              --only-binary=:all:|--dry-run)
+                ;;
+              *)
+                CLEAN_ARGS+=("$arg")
+                ;;
+            esac
+          done
+          exec "REAL_PIP_PLACEHOLDER" "${CLEAN_ARGS[@]}"
+          """
 
           def wrap_pips():
               for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
@@ -89,20 +103,8 @@ jobs:
                               real_p = p.parent / (p.name + ".real")
                               try:
                                   p.rename(real_p)
-                                  wrapper = f"""#!/usr/bin/env bash
-          CLEAN_ARGS=()
-          for arg in "$@"; do
-            case "$arg" in
-              --only-binary=:all:|--dry-run)
-                ;;
-              *)
-                CLEAN_ARGS+=("$arg")
-                ;;
-            esac
-          done
-          exec "{real_p}" "${{CLEAN_ARGS[@]}}"
-          """
-                                  p.write_text(wrapper)
+                                  content = wrapper_template.replace("REAL_PIP_PLACEHOLDER", str(real_p))
+                                  p.write_text(content)
                                   p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
                               except OSError:
                                   pass
@@ -119,17 +121,17 @@ jobs:
                           for line in lines:
                               if "clang_lib_dir = glob(pattern)[0]" in line:
                                   ind = line[:len(line) - len(line.lstrip(" "))]
-                                  out.append(f"{ind}_m = glob(pattern)\\n")
-                                  out.append(f"{ind}if not _m:\\n")
-                                  out.append(f"{ind}    _m = [str(p.parent) for p in pathlib.Path(\"/home/runner\").rglob(\"libomp.so\")]\\n")
-                                  out.append(f"{ind}clang_lib_dir = _m[0] if _m else \"\"\\n")
+                                  out.append(f"{ind}_m = glob(pattern)\n")
+                                  out.append(f"{ind}if not _m:\n")
+                                  out.append(f'{ind}    _m = [str(p.parent) for p in pathlib.Path("/home/runner").rglob("libomp.so")]\n')
+                                  out.append(f'{ind}clang_lib_dir = _m[0] if _m else ""\n')
                                   changed = True
                               else:
                                   out.append(line)
                           if changed:
                               txt_out = "".join(out)
                               if "import pathlib" not in txt_out:
-                                  txt_out = "import pathlib\\n" + txt_out
+                                  txt_out = "import pathlib\n" + txt_out
                               thorvg_init.write_text(txt_out)
                       except OSError:
                           pass
@@ -149,7 +151,7 @@ jobs:
               stop_flag.set()
               t.join(timeout=5)
           raise SystemExit(rc)
-          '
+          PYEOF
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
