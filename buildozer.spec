@@ -16,7 +16,8 @@ fullscreen = 0
 android.permissions = INTERNET
 android.api = 33
 android.minapi = 21
-android.build_tools = 33.0.2
+android.build_tools_version = 33.0.2
+android.ndk = 25b
 
 [buildozer]
 
