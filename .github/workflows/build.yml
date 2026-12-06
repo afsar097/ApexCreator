@@ -25,12 +25,11 @@ jobs:
       - name: Install Android SDK & Build Tools 33.0.2
         run: |
           SDK_ROOT="/home/runner/.buildozer/android/platform/android-sdk"
-          mkdir -p /tmp/sdk-tmp "$SDK_ROOT/cmdline-tools" "$SDK_ROOT/tools"
+          mkdir -p /tmp/sdk-tmp "$SDK_ROOT/cmdline-tools" "$SDK_ROOT/tools/bin"
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/sdk-tmp/cmdline-tools.zip
           unzip -q /tmp/sdk-tmp/cmdline-tools.zip -d /tmp/sdk-tmp
           rm -rf "$SDK_ROOT/cmdline-tools/latest"
           mv /tmp/sdk-tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-          ln -sfn "$SDK_ROOT/cmdline-tools/latest/bin" "$SDK_ROOT/tools/bin"
           ln -sfn "$SDK_ROOT/cmdline-tools/latest/lib" "$SDK_ROOT/tools/lib"
           yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
           yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
