@@ -78,17 +78,25 @@ jobs:
                   )
 
           for thorvg_init in pathlib.Path("/home/runner").rglob("recipes/libthorvg/__init__.py"):
-              txt = thorvg_init.read_text()
-              old = "clang_lib_dir = glob(pattern)[0]"
-              new = (
-                  "_m = glob(pattern)\n"
-                  "        if not _m:\n"
-                  "            _m = glob(\"/home/runner/**/toolchains/llvm/prebuilt/linux-x86_64/lib*/clang/*\", recursive=True)\n"
-                  "        clang_lib_dir = _m[0] if _m else \"\""
-              )
-              if old in txt:
-                  thorvg_init.write_text(txt.replace(old, new))
-                  print("Patched:", thorvg_init)
+              lines = thorvg_init.read_text().splitlines(keepends=True)
+              out = []
+              changed = False
+              for line in lines:
+                  if "clang_lib_dir = glob(pattern)[0]" in line:
+                      ind = line[:len(line) - len(line.lstrip(" "))]
+                      out.append(f"{ind}_m = glob(pattern)\n")
+                      out.append(f"{ind}if not _m:\n")
+                      out.append(f"{ind}    _m = [str(p.parent) for p in pathlib.Path(\"/home/runner\").rglob(\"libomp.so\")]\n")
+                      out.append(f"{ind}clang_lib_dir = _m[0] if _m else \"\"\n")
+                      changed = True
+                  else:
+                      out.append(line)
+              if changed:
+                  txt_out = "".join(out)
+                  if "import pathlib" not in txt_out:
+                      txt_out = "import pathlib\n" + txt_out
+                  thorvg_init.write_text(txt_out)
+                  print("Patched cleanly:", thorvg_init)
           '
           buildozer android debug < /dev/null
 
