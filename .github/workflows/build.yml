@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
-          pip3 install --upgrade buildozer cython==0.29.33 virtualenv
+          pip3 install --upgrade "cython<3.0" buildozer virtualenv
 
       - name: Install Android SDK & Build Tools 33.0.2
         run: |
@@ -32,20 +32,14 @@ jobs:
           mv /tmp/sdk-tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
           ln -sfn "$SDK_ROOT/cmdline-tools/latest/bin" "$SDK_ROOT/tools/bin"
           ln -sfn "$SDK_ROOT/cmdline-tools/latest/lib" "$SDK_ROOT/tools/lib"
-          (yes || true) | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
-          (yes || true) | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Build APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: |
-          mkdir -p /home/runner/.buildozer/android/platform/python-for-android
-          (yes || true) | buildozer android debug || true
-          P4A_DIR="/home/runner/.buildozer/android/platform/python-for-android"
-          if [ -d "$P4A_DIR" ]; then
-            grep -rn "install.*android" "$P4A_DIR/pythonforandroid/" || true
-          fi
-          (yes || true) | buildozer android debug
+          yes | buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
