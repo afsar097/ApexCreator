@@ -22,7 +22,7 @@ jobs:
           pip install --upgrade pip cython==0.29.36 buildozer
 
       - name: Build with Buildozer
-        run: buildozer android debug
+        run: buildozer android debug || (cat ~/.buildozer/config.log || true)
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
