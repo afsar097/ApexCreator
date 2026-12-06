@@ -31,25 +31,30 @@ jobs:
           rm -rf "$SDK_ROOT/cmdline-tools/latest"
           mv /tmp/sdk-tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
           ln -sfn "$SDK_ROOT/cmdline-tools/latest/lib" "$SDK_ROOT/tools/lib"
-          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
-          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
-          SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          mv "$SDKM" "$SDKM.real"
-          cat << 'EOF' > "$SDKM"
+          REAL_SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          mv "$REAL_SDKM" "$REAL_SDKM.real"
+          chmod +x "$REAL_SDKM.real"
+
+          cat << EOF > "$SDK_ROOT/tools/bin/sdkmanager"
           #!/usr/bin/env bash
+          export JAVA_HOME="\${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
           ARGS=()
-          for arg in "$@"; do
-            if [ "$arg" = "build-tools;38.0.0rc1" ]; then
+          for arg in "\$@"; do
+            if [ "\$arg" = "build-tools;38.0.0rc1" ]; then
               ARGS+=("build-tools;33.0.2")
             else
-              ARGS+=("$arg")
+              ARGS+=("\$arg")
             fi
           done
-          exec "$(dirname "$0")/sdkmanager.real" "${ARGS[@]}"
+          exec "$REAL_SDKM.real" "\${ARGS[@]}"
           EOF
-          chmod +x "$SDKM"
-          ln -sfn "$SDKM" "$SDK_ROOT/tools/bin/sdkmanager"
+          chmod +x "$SDK_ROOT/tools/bin/sdkmanager"
+          cp "$SDK_ROOT/tools/bin/sdkmanager" "$REAL_SDKM"
+          chmod +x "$REAL_SDKM"
+
+          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+          yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Build APK
         env:
