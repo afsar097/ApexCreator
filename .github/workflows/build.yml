@@ -63,30 +63,32 @@ jobs:
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
           python3 -c '
-          import pathlib
+          import pathlib, subprocess
 
-          p4a_base = pathlib.Path("/home/runner/.buildozer/android/platform/python-for-android")
-          # Ensure p4a repo exists before patching if possible
-          if not p4a_base.exists():
-              import subprocess
-              p4a_base.parent.mkdir(parents=True, exist_ok=True)
-              subprocess.run(
-                  ["git", "clone", "--depth=1", "-b", "develop", "https://github.com/kivy/python-for-android.git", str(p4a_base)],
-                  check=False
-              )
+          roots = [
+              pathlib.Path("/home/runner/.buildozer/android/platform/python-for-android"),
+              pathlib.Path.cwd() / ".buildozer/android/platform/python-for-android",
+          ]
+          for p4a_base in roots:
+              if not p4a_base.exists():
+                  p4a_base.parent.mkdir(parents=True, exist_ok=True)
+                  subprocess.run(
+                      ["git", "clone", "--depth=1", "-b", "develop", "https://github.com/kivy/python-for-android.git", str(p4a_base)],
+                      check=False
+                  )
 
-          thorvg_init = p4a_base / "pythonforandroid/recipes/libthorvg/__init__.py"
-          if thorvg_init.exists():
+          for thorvg_init in pathlib.Path("/home/runner").rglob("recipes/libthorvg/__init__.py"):
               txt = thorvg_init.read_text()
               old = "clang_lib_dir = glob(pattern)[0]"
               new = (
                   "_m = glob(pattern)\n"
                   "        if not _m:\n"
-                  "            _m = glob(\"/home/runner/.buildozer/android/platform/android-ndk-r25b/toolchains/llvm/prebuilt/linux-x86_64/lib*/clang/*\")\n"
+                  "            _m = glob(\"/home/runner/**/toolchains/llvm/prebuilt/linux-x86_64/lib*/clang/*\", recursive=True)\n"
                   "        clang_lib_dir = _m[0] if _m else \"\""
               )
               if old in txt:
                   thorvg_init.write_text(txt.replace(old, new))
+                  print("Patched:", thorvg_init)
           '
           buildozer android debug < /dev/null
 
