@@ -61,12 +61,11 @@ jobs:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
+          PATH: /tmp/bin-wrap:/usr/local/bin:/usr/bin:/bin
         run: |
-          mkdir -p /usr/local/bin
-          for pip_bin in /usr/local/bin/pip3 /usr/bin/pip3; do
-            if [ -x "$pip_bin" ] && [ ! -x "${pip_bin}.real" ]; then
-              mv "$pip_bin" "${pip_bin}.real"
-              cat << EOF > "$pip_bin"
+          mkdir -p /tmp/bin-wrap
+          REAL_PIP="$(which -a pip3 | grep -v '^/tmp/bin-wrap/' | head -n 1)"
+          cat << EOF > /tmp/bin-wrap/pip3
           #!/usr/bin/env bash
           CLEAN_ARGS=()
           for arg in "\$@"; do
@@ -78,11 +77,10 @@ jobs:
                 ;;
             esac
           done
-          exec "${pip_bin}.real" "\${CLEAN_ARGS[@]}"
+          exec "${REAL_PIP}" "\${CLEAN_ARGS[@]}"
           EOF
-              chmod +x "$pip_bin"
-            fi
-          done
+          chmod +x /tmp/bin-wrap/pip3
+          ln -sf /tmp/bin-wrap/pip3 /tmp/bin-wrap/pip
 
           python3 -c '
           import pathlib, subprocess
