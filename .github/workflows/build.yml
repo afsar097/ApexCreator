@@ -35,20 +35,29 @@ jobs:
           yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
           yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
-      - name: Patch Buildozer & Build APK
+          SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          mv "$SDKM" "$SDKM.real"
+          cat << 'EOF' > "$SDKM"
+          #!/usr/bin/env bash
+          ARGS=()
+          for arg in "$@"; do
+            if [ "$arg" = "build-tools;38.0.0rc1" ]; then
+              ARGS+=("build-tools;33.0.2")
+            else
+              ARGS+=("$arg")
+            fi
+          done
+          exec "$(dirname "$0")/sdkmanager.real" "${ARGS[@]}"
+          EOF
+          chmod +x "$SDKM"
+          ln -sfn "$SDKM" "$SDK_ROOT/tools/bin/sdkmanager"
+
+      - name: Build APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
-          python3 -c '
-          import pathlib, buildozer
-          pkg_dir = pathlib.Path(buildozer.__file__).parent
-          for f in pkg_dir.rglob("*.py"):
-              txt = f.read_text(errors="ignore")
-              if "38.0.0rc1" in txt:
-                  f.write_text(txt.replace("38.0.0rc1", "33.0.2"))
-          '
           yes | buildozer android debug
 
       - name: Upload APK
