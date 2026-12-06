@@ -24,6 +24,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+          JAVA17_BIN=$(ls -d /usr/lib/jvm/*17*/bin/java | head -n 1)
+          sudo update-alternatives --set java "$JAVA17_BIN"
+          export JAVA_HOME=$(dirname "$(dirname "$JAVA17_BIN")")
+          echo "JAVA_HOME=$JAVA_HOME" >> $GITHUB_ENV
+          java -version
           pip3 install --upgrade buildozer cython==0.29.33 virtualenv
 
       - name: Setup Android SDK & Build Tools 33.0.2
