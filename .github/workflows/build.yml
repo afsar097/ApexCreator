@@ -22,9 +22,9 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: apex-buildozer-v2-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
+          key: apex-buildozer-v3-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
           restore-keys: |
-            apex-buildozer-v2-
+            apex-buildozer-v3-
 
       - name: Install system packages and Buildozer
         run: |
@@ -75,44 +75,15 @@ jobs:
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
           python3 - << 'PYEOF'
-          import pathlib, stat, subprocess, threading, time
+          import pathlib, subprocess, threading, time
 
           stop_flag = threading.Event()
 
-          wrapper_template = """#!/usr/bin/env bash
-          CLEAN_ARGS=()
-          for arg in "$@"; do
-            case "$arg" in
-              --only-binary=:all:|--dry-run)
-                ;;
-              *)
-                CLEAN_ARGS+=("$arg")
-                ;;
-            esac
-          done
-          exec "REAL_PIP_PLACEHOLDER" "${CLEAN_ARGS[@]}"
-          """
-
-          def wrap_pips():
+          def patch_files():
               for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
                   if not base.exists():
                       continue
-                  for p in base.rglob("pip*"):
-                      if p.name in ("pip", "pip3") and p.is_file() and not p.is_symlink():
-                          if not p.name.endswith(".real") and not (p.parent / (p.name + ".real")).exists():
-                              real_p = p.parent / (p.name + ".real")
-                              try:
-                                  p.rename(real_p)
-                                  content = wrapper_template.replace("REAL_PIP_PLACEHOLDER", str(real_p))
-                                  p.write_text(content)
-                                  p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-                              except OSError:
-                                  pass
 
-          def patch_thorvg():
-              for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
-                  if not base.exists():
-                      continue
                   for thorvg_init in base.rglob("recipes/libthorvg/__init__.py"):
                       try:
                           lines = thorvg_init.read_text().splitlines(keepends=True)
@@ -136,10 +107,31 @@ jobs:
                       except OSError:
                           pass
 
+                  for p4a_dir in base.rglob("python-for-android"):
+                      if not p4a_dir.is_dir():
+                          continue
+                      for py_file in p4a_dir.rglob("*.py"):
+                          try:
+                              txt = py_file.read_text(errors="ignore")
+                              if "--only-binary=:all:" in txt or "--dry-run" in txt:
+                                  new_txt = txt
+                                  for token in [
+                                      '"--only-binary=:all:",',
+                                      "'--only-binary=:all:',",
+                                      '"--dry-run",',
+                                      "'--dry-run',",
+                                      "--only-binary=:all: ",
+                                      "--dry-run ",
+                                  ]:
+                                      new_txt = new_txt.replace(token, "")
+                                  if new_txt != txt:
+                                      py_file.write_text(new_txt)
+                          except OSError:
+                              pass
+
           def watcher():
               while not stop_flag.is_set():
-                  wrap_pips()
-                  patch_thorvg()
+                  patch_files()
                   time.sleep(2)
 
           t = threading.Thread(target=watcher, daemon=True)
