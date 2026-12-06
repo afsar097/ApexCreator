@@ -56,13 +56,39 @@ jobs:
           yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
           yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
-      - name: Build APK
+      - name: Patch python-for-android recipes & Build APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
-          yes | buildozer android debug
+          python3 -c '
+          import pathlib
+
+          p4a_base = pathlib.Path("/home/runner/.buildozer/android/platform/python-for-android")
+          # Ensure p4a repo exists before patching if possible
+          if not p4a_base.exists():
+              import subprocess
+              p4a_base.parent.mkdir(parents=True, exist_ok=True)
+              subprocess.run(
+                  ["git", "clone", "--depth=1", "-b", "develop", "https://github.com/kivy/python-for-android.git", str(p4a_base)],
+                  check=False
+              )
+
+          thorvg_init = p4a_base / "pythonforandroid/recipes/libthorvg/__init__.py"
+          if thorvg_init.exists():
+              txt = thorvg_init.read_text()
+              old = "clang_lib_dir = glob(pattern)[0]"
+              new = (
+                  "_m = glob(pattern)\n"
+                  "        if not _m:\n"
+                  "            _m = glob(\"/home/runner/.buildozer/android/platform/android-ndk-r25b/toolchains/llvm/prebuilt/linux-x86_64/lib*/clang/*\")\n"
+                  "        clang_lib_dir = _m[0] if _m else \"\""
+              )
+              if old in txt:
+                  thorvg_init.write_text(txt.replace(old, new))
+          '
+          buildozer android debug < /dev/null
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
