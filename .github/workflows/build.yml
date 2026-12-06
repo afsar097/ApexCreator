@@ -39,6 +39,12 @@ jobs:
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: |
+          mkdir -p /home/runner/.buildozer/android/platform/python-for-android
+          (yes || true) | buildozer android debug || true
+          P4A_DIR="/home/runner/.buildozer/android/platform/python-for-android"
+          if [ -d "$P4A_DIR" ]; then
+            grep -rn "install.*android" "$P4A_DIR/pythonforandroid/" || true
+          fi
           (yes || true) | buildozer android debug
 
       - name: Upload APK
