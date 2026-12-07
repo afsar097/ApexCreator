@@ -22,9 +22,9 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: apex-buildozer-v5-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
+          key: apex-buildozer-v7-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
           restore-keys: |
-            apex-buildozer-v5-
+            apex-buildozer-v7-
 
       - name: Install system packages and Buildozer
         run: |
@@ -80,11 +80,11 @@ jobs:
           stop_flag = threading.Event()
 
           wrapper_template = """#!/usr/bin/env bash
-          for arg in "$@"; do
-            if [ "$arg" = "--dry-run" ]; then
+          case "$*" in
+            *--dry-run*)
               exit 0
-            fi
-          done
+              ;;
+          esac
           CLEAN_ARGS=()
           for arg in "$@"; do
             case "$arg" in
@@ -104,7 +104,9 @@ jobs:
                       continue
                   for root, dirs, files in os.walk(base, followlinks=False):
                       for fname in files:
-                          if fname not in ("pip", "pip3"):
+                          if not fname.startswith("pip"):
+                              continue
+                          if fname.endswith(".real") or fname.endswith(".py") or fname.endswith(".pyc"):
                               continue
                           p = pathlib.Path(root) / fname
                           real_p = p.parent / (fname + ".real")
@@ -120,10 +122,11 @@ jobs:
                           except OSError:
                               pass
 
-          def patch_thorvg():
+          def patch_p4a_and_thorvg():
               for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
                   if not base.exists():
                       continue
+
                   for thorvg_init in base.rglob("recipes/libthorvg/__init__.py"):
                       try:
                           lines = thorvg_init.read_text().splitlines(keepends=True)
@@ -147,11 +150,33 @@ jobs:
                       except OSError:
                           pass
 
+                  for p4a_dir in base.rglob("python-for-android"):
+                      if not p4a_dir.is_dir():
+                          continue
+                      for py_file in p4a_dir.rglob("*.py"):
+                          try:
+                              txt = py_file.read_text(errors="ignore")
+                              if "--dry-run" in txt or "--only-binary=:all:" in txt:
+                                  new_txt = txt
+                                  for tok in [
+                                      '"--dry-run",',
+                                      "'--dry-run',",
+                                      '"--only-binary=:all:",',
+                                      "'--only-binary=:all:',",
+                                      " --dry-run",
+                                      " --only-binary=:all:",
+                                  ]:
+                                      new_txt = new_txt.replace(tok, "")
+                                  if new_txt != txt:
+                                      py_file.write_text(new_txt)
+                          except OSError:
+                              pass
+
           def watcher():
               while not stop_flag.is_set():
                   wrap_pips()
-                  patch_thorvg()
-                  time.sleep(1)
+                  patch_p4a_and_thorvg()
+                  time.sleep(0.25)
 
           t = threading.Thread(target=watcher, daemon=True)
           t.start()
