@@ -548,4 +548,208 @@ class VpnScreen(Screen):
                 background_color=(0.12, 0.06, 0.21, 1),
                 foreground_color=TEXT_LIGHT,
                 cursor_color=PURPLE_GLOW,
-    
+                font_size="13sp",
+            )
+
+        self.inp_name = _inp("Profile Name")
+        self.inp_host = _inp("Server Host / IP")
+        self.inp_port = _inp("Port", default="1080")
+        self.inp_user = _inp("Username (Optional)")
+        self.inp_pass = _inp("Password (Optional)")
+
+        hp_row = BoxLayout(size_hint_y=None, height=38, spacing=8)
+        self.inp_host.size_hint_x = 0.65
+        self.inp_port.size_hint_x = 0.35
+        hp_row.add_widget(self.inp_host)
+        hp_row.add_widget(self.inp_port)
+
+        card.add_widget(self.inp_name)
+        card.add_widget(hp_row)
+        card.add_widget(self.inp_user)
+        card.add_widget(self.inp_pass)
+
+        btn_row = BoxLayout(size_hint_y=None, height=40, spacing=8)
+        ping_btn = NeonButton(text="Test Ping", active=False, radius=12, font_size="13sp")
+        save_btn = NeonButton(text="Save", active=True, radius=12, font_size="13sp")
+        ping_btn.bind(on_release=lambda *_: self.on_ping())
+        save_btn.bind(on_release=lambda *_: self.on_save())
+        btn_row.add_widget(ping_btn)
+        btn_row.add_widget(save_btn)
+        card.add_widget(btn_row)
+
+        self.status_lbl = Label(
+            text="No proxy active.",
+            color=TEXT_MUTED,
+            font_size="12sp",
+            size_hint_y=None,
+            height=28,
+            halign="left",
+        )
+        self.status_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        card.add_widget(self.status_lbl)
+
+        inner.add_widget(card)
+
+        self.list_card = NeonCard(orientation="vertical", padding=12, spacing=6, radius=18, size_hint_y=None)
+        self.list_card.bind(minimum_height=self.list_card.setter("height"))
+        self._render_list()
+        inner.add_widget(self.list_card)
+
+        scroll.add_widget(inner)
+        root.add_widget(scroll)
+        self.add_widget(root)
+
+    def set_proto(self, proto):
+        self.selected_proto = proto
+        self.btn_socks5.set_active(proto == "SOCKS5")
+        self.btn_http.set_active(proto == "HTTP")
+
+    def _apply_proxy(self, proto, host, port):
+        h = (host or "").strip()
+        p = (port or "").strip()
+        if not h or not p:
+            return "Host and Port required."
+        os.environ["HTTP_PROXY"] = "http://{}:{}".format(h, p)
+        os.environ["HTTPS_PROXY"] = "http://{}:{}".format(h, p)
+        if platform == "android":
+            try:
+                from jnius import autoclass
+
+                System = autoclass("java.lang.System")
+                System.setProperty("http.proxyHost", h)
+                System.setProperty("http.proxyPort", p)
+                System.setProperty("https.proxyHost", h)
+                System.setProperty("https.proxyPort", p)
+                if proto == "SOCKS5":
+                    System.setProperty("socksProxyHost", h)
+                    System.setProperty("socksProxyPort", p)
+                return "Applied {}: {}:{}".format(proto, h, p)
+            except Exception as exc:
+                return "Proxy error: {}".format(exc)
+        return "Saved {} ({}:{})".format(proto, h, p)
+
+    def on_ping(self):
+        import socket
+        import time
+
+        h = (self.inp_host.text or "").strip()
+        try:
+            p = int((self.inp_port.text or "").strip())
+        except ValueError:
+            self.status_lbl.text = "Invalid port."
+            return
+        t0 = time.monotonic()
+        try:
+            with socket.create_connection((h, p), timeout=3.0):
+                self.status_lbl.text = "Ping OK ({} ms)".format(int((time.monotonic() - t0) * 1000))
+        except Exception as exc:
+            self.status_lbl.text = "Ping failed: {}".format(exc)
+
+    def on_save(self):
+        prof = {
+            "name": (self.inp_name.text or "").strip() or "{} Server".format(self.selected_proto),
+            "proto": self.selected_proto,
+            "host": (self.inp_host.text or "").strip(),
+            "port": (self.inp_port.text or "").strip(),
+        }
+        self.status_lbl.text = self._apply_proxy(prof["proto"], prof["host"], prof["port"])
+        if prof["host"] and prof["port"]:
+            self.profiles.insert(0, prof)
+            self._render_list()
+
+    def _render_list(self):
+        self.list_card.clear_widgets()
+        if not self.profiles:
+            self.list_card.add_widget(Label(
+                text="+  No Server Profile Added",
+                bold=True,
+                color=TEXT_LIGHT,
+                font_size="14sp",
+                size_hint_y=None,
+                height=30,
+            ))
+            self.list_card.add_widget(Label(
+                text="Tap above to add your SOCKS5 proxy server details",
+                color=TEXT_MUTED,
+                font_size="12sp",
+                size_hint_y=None,
+                height=24,
+            ))
+            return
+        for prof in self.profiles:
+            row = BoxLayout(size_hint_y=None, height=38, spacing=8)
+            lbl = Label(
+                text="{} ({}) - {}:{}".format(prof["name"], prof["proto"], prof["host"], prof["port"]),
+                color=TEXT_LIGHT,
+                font_size="12sp",
+                halign="left",
+            )
+            lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+            use_btn = NeonButton(text="Use", size_hint=(None, None), size=(64, 34), active=True, radius=10, font_size="12sp")
+            use_btn.bind(on_release=lambda _, p=prof: setattr(
+                self.status_lbl, "text", self._apply_proxy(p["proto"], p["host"], p["port"])
+            ))
+            row.add_widget(lbl)
+            row.add_widget(use_btn)
+            self.list_card.add_widget(row)
+
+
+class ProfileScreen(Screen):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        layout = BoxLayout(orientation="vertical", spacing=10, padding=[14, 14, 14, 10])
+        layout.add_widget(Label(
+            text="PROFILE",
+            bold=True,
+            font_size="20sp",
+            color=TEXT_LIGHT,
+            size_hint_y=None,
+            height=40,
+            halign="left",
+        ))
+        card = NeonCard(orientation="vertical", padding=14, spacing=8, radius=18)
+        self.info_lbl = Label(text="", color=TEXT_LIGHT, font_size="13sp", halign="left", valign="top")
+        self.info_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], val[1])))
+        card.add_widget(self.info_lbl)
+        layout.add_widget(card)
+        self.add_widget(layout)
+
+    def on_pre_enter(self, *_):
+        self.info_lbl.text = (
+            "Apex Creator Browser\nToday File: {}\nFolder: {}\nLine Format: email password".format(
+                _today_email_filename(), _storage_dir()
+            )
+        )
+
+
+class ApexCreatorApp(App):
+    def build(self):
+        Window.clearcolor = BG_DARK
+        self.webview_ctrl = AndroidWebViewController()
+
+        root = BoxLayout(orientation="vertical")
+        self.sm = ScreenManager()
+        self.home_screen = HomeScreen(self.webview_ctrl, self.switch_tab, name="home")
+        self.download_screen = DownloadScreen(name="download")
+        self.vpn_screen = VpnScreen(name="vpn")
+        self.profile_screen = ProfileScreen(name="profile")
+
+        self.sm.add_widget(self.home_screen)
+        self.sm.add_widget(self.download_screen)
+        self.sm.add_widget(self.vpn_screen)
+        self.sm.add_widget(self.profile_screen)
+
+        self.nav = BottomNavBar(on_select=self.switch_tab)
+        root.add_widget(self.sm)
+        root.add_widget(self.nav)
+        return root
+
+    def switch_tab(self, tab_name):
+        self.sm.current = tab_name
+        self.nav.set_current(tab_name)
+        if tab_name != "home":
+            self.webview_ctrl.hide()
+
+
+if __name__ == "__main__":
+    ApexCreatorApp().run()
