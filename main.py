@@ -418,7 +418,6 @@ class AndroidWebViewController:
         js_code = """
         (function() {
             const data = %s;
-            function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
             function findField(selectors) {
                 for (const s of selectors) {
                     const el = document.querySelector(s);
@@ -426,45 +425,33 @@ class AndroidWebViewController:
                 }
                 return null;
             }
-            async function humanType(el, text) {
+            function fillField(el, text) {
                 if (!el || !text) return false;
                 el.focus();
                 el.click();
-                el.value = '';
+                el.value = text;
                 el.dispatchEvent(new Event('input', { bubbles: true }));
-                for (let i = 0; i < text.length; i++) {
-                    const ch = text[i];
-                    el.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
-                    el.value += ch;
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
-                    el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
-                    await sleep(65 + Math.floor(Math.random() * 55));
-                }
                 el.dispatchEvent(new Event('change', { bubbles: true }));
-                el.blur();
                 return true;
             }
-            (async function() {
-                let filled = [];
-                const fn = findField(['input[name="firstName"]', '#firstName', 'input[autocomplete="given-name"]']);
-                if (fn) { await humanType(fn, data.first_name); filled.push('firstName'); }
-                const ln = findField(['input[name="lastName"]', '#lastName', 'input[autocomplete="family-name"]']);
-                if (ln) { await humanType(ln, data.last_name); filled.push('lastName'); }
-                const usr = findField(['input[name="Username"]', 'input[type="email"]', '#username']);
-                if (usr) { await humanType(usr, data.username); filled.push('username'); }
-                const pw = findField(['input[name="Passwd"]', 'input[type="password"]', 'input[name="password"]']);
-                if (pw) { await humanType(pw, data.password); filled.push('password'); }
-                const pw2 = findField(['input[name="ConfirmPasswd"]', 'input[name="confirmPassword"]']);
-                if (pw2) { await humanType(pw2, data.password); filled.push('confirmPassword'); }
-                const nextBtn = Array.from(document.querySelectorAll('button, div[role="button"], input[type="submit"]'))
-                    .find(b => /next|continue/i.test((b.innerText || b.value || '').trim()));
-                if (nextBtn && filled.length > 0) {
-                    await sleep(250);
-                    nextBtn.click();
-                    filled.push('next');
-                }
-                return filled.length ? ('Typed: ' + filled.join(', ')) : 'Form fields nahi mile';
-            })();
+            let filled = [];
+            const fn = findField(['input[name="firstName"]', '#firstName', 'input[autocomplete="given-name"]']);
+            if (fillField(fn, data.first_name)) filled.push('firstName');
+            const ln = findField(['input[name="lastName"]', '#lastName', 'input[autocomplete="family-name"]']);
+            if (fillField(ln, data.last_name)) filled.push('lastName');
+            const usr = findField(['input[name="Username"]', 'input[type="email"]', '#username']);
+            if (fillField(usr, data.username)) filled.push('username');
+            const pw = findField(['input[name="Passwd"]', 'input[type="password"]', 'input[name="password"]']);
+            if (fillField(pw, data.password)) filled.push('password');
+            const pw2 = findField(['input[name="ConfirmPasswd"]', 'input[name="confirmPassword"]']);
+            if (fillField(pw2, data.password)) filled.push('confirmPassword');
+            const nextBtn = Array.from(document.querySelectorAll('button, div[role="button"], input[type="submit"]'))
+                .find(b => /next|continue/i.test((b.innerText || b.value || '').trim()));
+            if (nextBtn && filled.length > 0) {
+                nextBtn.click();
+                filled.push('next');
+            }
+            return filled.length ? ('Filled: ' + filled.join(', ')) : 'Form fields nahi mile';
         })();
         """ % payload
         try:
@@ -567,7 +554,6 @@ class HomeScreen(Screen):
             size_hint=(1, 1),
         )
 
-        # Space aligned cleanly with reference layout while keeping controls easy to tap
         content.add_widget(BoxLayout(size_hint_y=None, height=dp(260)))
 
         url_card = NeonCard(
@@ -658,7 +644,7 @@ class HomeScreen(Screen):
         self.btn_start.set_active(True)
         self.btn_off.set_active(False)
         self.btn_auto.set_active(True, custom_bg=GREEN_ACTIVE)
-        self.status_lbl.text = "Status: AUTO ACTIVE (Human typing...)"
+        self.status_lbl.text = "Status: AUTO ACTIVE"
 
         self.open_search_target()
         if self._auto_event is None:
@@ -682,7 +668,7 @@ class HomeScreen(Screen):
         acc = generate_account_data()
         self.last_data = acc
         append_email_credential(acc["email"], acc["password"])
-        self.status_lbl.text = "Saved: {} | Typing...".format(acc["email"])
+        self.status_lbl.text = "Saved: {} | Filling...".format(acc["email"])
 
         def _on_js(msg):
             if self.running:
@@ -1017,7 +1003,7 @@ class ApexCreatorApp(App):
         return root
 
     def _on_keyboard(self, _window, key, *_args):
-        if key == 27:  # Android Back button / gesture
+        if key == 27:
             if self.webview_ctrl.visible:
                 self.webview_ctrl.go_back_or_close()
                 return True
