@@ -22,9 +22,9 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: apex-buildozer-v7-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
+          key: apex-buildozer-v10-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
           restore-keys: |
-            apex-buildozer-v7-
+            apex-buildozer-v10-
 
       - name: Install system packages and Buildozer
         run: |
@@ -68,124 +68,74 @@ jobs:
             yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
           fi
 
-      - name: Patch python-for-android recipes & Build APK
+      - name: Patch buildozer.spec & python-for-android and Build APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
           python3 - << 'PYEOF'
-          import os, pathlib, stat, subprocess, threading, time
+          import pathlib, subprocess
 
-          stop_flag = threading.Event()
+          spec_path = pathlib.Path("buildozer.spec")
+          if spec_path.exists():
+              txt = spec_path.read_text(errors="ignore")
+              new_lines = []
+              for line in txt.splitlines(keepends=True):
+                  if line.strip().startswith("requirements"):
+                      cleaned = line.replace(",faker", "").replace("faker,", "").replace("faker", "")
+                      new_lines.append(cleaned)
+                  else:
+                      new_lines.append(line)
+              spec_path.write_text("".join(new_lines))
 
-          wrapper_template = """#!/usr/bin/env bash
-          case "$*" in
-            *--dry-run*)
-              exit 0
-              ;;
-          esac
-          CLEAN_ARGS=()
-          for arg in "$@"; do
-            case "$arg" in
-              --only-binary=:all:|--platform=*|--abi=*|--python-version=*)
-                ;;
-              *)
-                CLEAN_ARGS+=("$arg")
-                ;;
-            esac
-          done
-          exec "REAL_PIP_PLACEHOLDER" "${CLEAN_ARGS[@]}"
-          """
+          for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
+              if not base.exists():
+                  continue
+              for thorvg_init in base.rglob("recipes/libthorvg/__init__.py"):
+                  try:
+                      lines = thorvg_init.read_text().splitlines(keepends=True)
+                      out = []
+                      changed = False
+                      for line in lines:
+                          if "clang_lib_dir = glob(pattern)[0]" in line:
+                              ind = line[:len(line) - len(line.lstrip(" "))]
+                              out.append(f"{ind}_m = glob(pattern)\n")
+                              out.append(f"{ind}if not _m:\n")
+                              out.append(f'{ind}    _m = [str(p.parent) for p in pathlib.Path("/home/runner").rglob("libomp.so")]\n')
+                              out.append(f'{ind}clang_lib_dir = _m[0] if _m else ""\n')
+                              changed = True
+                          else:
+                              out.append(line)
+                      if changed:
+                          txt_out = "".join(out)
+                          if "import pathlib" not in txt_out:
+                              txt_out = "import pathlib\n" + txt_out
+                          thorvg_init.write_text(txt_out)
+                  except OSError:
+                      pass
 
-          def wrap_pips():
-              for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
-                  if not base.exists():
-                      continue
-                  for root, dirs, files in os.walk(base, followlinks=False):
-                      for fname in files:
-                          if not fname.startswith("pip"):
-                              continue
-                          if fname.endswith(".real") or fname.endswith(".py") or fname.endswith(".pyc"):
-                              continue
-                          p = pathlib.Path(root) / fname
-                          real_p = p.parent / (fname + ".real")
-                          if real_p.exists():
-                              continue
-                          try:
-                              resolved = str(p.resolve()) if p.is_symlink() else None
-                              p.rename(real_p)
-                              target_exec = resolved if (resolved and os.path.exists(resolved) and resolved != str(p)) else str(real_p)
-                              content = wrapper_template.replace("REAL_PIP_PLACEHOLDER", target_exec)
-                              p.write_text(content)
-                              p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-                          except OSError:
-                              pass
+          log_path = pathlib.Path("/tmp/buildozer_full.log")
+          with open(log_path, "w", encoding="utf-8", errors="replace") as lf:
+              proc = subprocess.Popen(
+                  ["buildozer", "android", "debug"],
+                  stdin=subprocess.DEVNULL,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  errors="replace",
+              )
+              for line in proc.stdout:
+                  lf.write(line)
+                  print(line, end="")
+              rc = proc.wait()
 
-          def patch_p4a_and_thorvg():
-              for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
-                  if not base.exists():
-                      continue
+          if rc != 0 and log_path.exists():
+              print("\n========== TAIL OF BUILDOZER LOG ==========")
+              for ln in log_path.read_text(errors="replace").splitlines()[-60:]:
+                  print(ln)
+              print("===========================================\n")
 
-                  for thorvg_init in base.rglob("recipes/libthorvg/__init__.py"):
-                      try:
-                          lines = thorvg_init.read_text().splitlines(keepends=True)
-                          out = []
-                          changed = False
-                          for line in lines:
-                              if "clang_lib_dir = glob(pattern)[0]" in line:
-                                  ind = line[:len(line) - len(line.lstrip(" "))]
-                                  out.append(f"{ind}_m = glob(pattern)\n")
-                                  out.append(f"{ind}if not _m:\n")
-                                  out.append(f'{ind}    _m = [str(p.parent) for p in pathlib.Path("/home/runner").rglob("libomp.so")]\n')
-                                  out.append(f'{ind}clang_lib_dir = _m[0] if _m else ""\n')
-                                  changed = True
-                              else:
-                                  out.append(line)
-                          if changed:
-                              txt_out = "".join(out)
-                              if "import pathlib" not in txt_out:
-                                  txt_out = "import pathlib\n" + txt_out
-                              thorvg_init.write_text(txt_out)
-                      except OSError:
-                          pass
-
-                  for p4a_dir in base.rglob("python-for-android"):
-                      if not p4a_dir.is_dir():
-                          continue
-                      for py_file in p4a_dir.rglob("*.py"):
-                          try:
-                              txt = py_file.read_text(errors="ignore")
-                              if "--dry-run" in txt or "--only-binary=:all:" in txt:
-                                  new_txt = txt
-                                  for tok in [
-                                      '"--dry-run",',
-                                      "'--dry-run',",
-                                      '"--only-binary=:all:",',
-                                      "'--only-binary=:all:',",
-                                      " --dry-run",
-                                      " --only-binary=:all:",
-                                  ]:
-                                      new_txt = new_txt.replace(tok, "")
-                                  if new_txt != txt:
-                                      py_file.write_text(new_txt)
-                          except OSError:
-                              pass
-
-          def watcher():
-              while not stop_flag.is_set():
-                  wrap_pips()
-                  patch_p4a_and_thorvg()
-                  time.sleep(0.25)
-
-          t = threading.Thread(target=watcher, daemon=True)
-          t.start()
-          try:
-              res = subprocess.run(["buildozer", "android", "debug"], stdin=subprocess.DEVNULL)
-              rc = res.returncode
-          finally:
-              stop_flag.set()
-              t.join(timeout=5)
           raise SystemExit(rc)
           PYEOF
 
