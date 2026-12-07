@@ -8,7 +8,7 @@ from urllib.parse import quote
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp, sp
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -27,7 +27,7 @@ if platform != "android":
         pass
 
 BG_DARK = (0.04, 0.02, 0.08, 1)
-CARD_DARK = (0.09, 0.05, 0.16, 0.88)
+CARD_DARK = (0.09, 0.05, 0.16, 0.86)
 CARD_BORDER = (0.62, 0.25, 1.0, 0.92)
 PURPLE_GLOW = (0.58, 0.16, 0.98, 1)
 PURPLE_DIM = (0.18, 0.08, 0.30, 0.88)
@@ -172,6 +172,7 @@ class AndroidWebViewController:
         self.url_label = None
         self.visible = False
         self.available = False
+        self.last_error = ""
         self.on_visibility_change = on_visibility_change
 
         if platform == "android":
@@ -181,7 +182,6 @@ class AndroidWebViewController:
                 self._autoclass = autoclass
                 self.PythonActivity = autoclass("org.kivy.android.PythonActivity")
                 self.WebView = autoclass("android.webkit.WebView")
-                self.WebViewClient = autoclass("android.webkit.WebViewClient")
                 self.Intent = autoclass("android.content.Intent")
                 self.Uri = autoclass("android.net.Uri")
                 self.Color = autoclass("android.graphics.Color")
@@ -194,7 +194,7 @@ class AndroidWebViewController:
                 self.View = autoclass("android.view.View")
 
                 class SafeWebViewClient(PythonJavaClass):
-                    __javainterfaces__ = ["android/webkit/WebViewClient"]
+                    __javainterfaces__ = []
                     __javacontext__ = "app"
 
                     def __init__(self, activity, intent_cls, uri_cls, ctrl):
@@ -264,8 +264,9 @@ class AndroidWebViewController:
                 self._BackClickListener = BackClickListener
                 self._CloseClickListener = CloseClickListener
                 self.available = True
-            except Exception:
+            except Exception as exc:
                 self.available = False
+                self.last_error = str(exc)
 
     def _set_visible_state(self, is_vis):
         self.visible = is_vis
@@ -273,85 +274,95 @@ class AndroidWebViewController:
             Clock.schedule_once(lambda *_: self.on_visibility_change(is_vis), 0)
 
     def ensure_mounted(self):
-        if not self.available or self.webview is not None:
-            return self.webview is not None
+        if not self.available:
+            return False
+        if self.webview is not None:
+            return True
         try:
             activity = self.PythonActivity.mActivity
             ctrl = self
             bar_h = int(dp(48))
 
             def _create():
-                bar = ctrl.LinearLayout(activity)
-                bar.setOrientation(ctrl.LinearLayout.HORIZONTAL)
-                bar.setGravity(ctrl.Gravity.CENTER_VERTICAL)
-                bar.setBackgroundColor(ctrl.Color.parseColor("#140826"))
-                bar.setPadding(int(dp(8)), int(dp(4)), int(dp(8)), int(dp(4)))
+                try:
+                    bar = ctrl.LinearLayout(activity)
+                    bar.setOrientation(ctrl.LinearLayout.HORIZONTAL)
+                    bar.setGravity(ctrl.Gravity.CENTER_VERTICAL)
+                    bar.setBackgroundColor(ctrl.Color.parseColor("#140826"))
+                    bar.setPadding(int(dp(8)), int(dp(4)), int(dp(8)), int(dp(4)))
 
-                back_btn = ctrl.Button(activity)
-                back_btn.setText("< Back")
-                back_btn.setTextColor(ctrl.Color.WHITE)
-                back_btn.setBackgroundColor(ctrl.Color.parseColor("#6A24C8"))
-                back_btn.setOnClickListener(ctrl._BackClickListener(ctrl))
+                    back_btn = ctrl.Button(activity)
+                    back_btn.setText("< Back")
+                    back_btn.setTextColor(ctrl.Color.WHITE)
+                    back_btn.setBackgroundColor(ctrl.Color.parseColor("#6A24C8"))
+                    back_btn.setOnClickListener(ctrl._BackClickListener(ctrl))
 
-                url_tv = ctrl.TextView(activity)
-                url_tv.setText(DEFAULT_SIGNUP_URL)
-                url_tv.setTextColor(ctrl.Color.parseColor("#E5DCFF"))
-                url_tv.setSingleLine(True)
-                url_tv.setPadding(int(dp(10)), 0, int(dp(10)), 0)
+                    url_tv = ctrl.TextView(activity)
+                    url_tv.setText(DEFAULT_SIGNUP_URL)
+                    url_tv.setTextColor(ctrl.Color.parseColor("#E5DCFF"))
+                    url_tv.setSingleLine(True)
+                    url_tv.setPadding(int(dp(10)), 0, int(dp(10)), 0)
 
-                close_btn = ctrl.Button(activity)
-                close_btn.setText("X")
-                close_btn.setTextColor(ctrl.Color.WHITE)
-                close_btn.setBackgroundColor(ctrl.Color.parseColor("#9E1B32"))
-                close_btn.setOnClickListener(ctrl._CloseClickListener(ctrl))
+                    close_btn = ctrl.Button(activity)
+                    close_btn.setText("X")
+                    close_btn.setTextColor(ctrl.Color.WHITE)
+                    close_btn.setBackgroundColor(ctrl.Color.parseColor("#9E1B32"))
+                    close_btn.setOnClickListener(ctrl._CloseClickListener(ctrl))
 
-                bar.addView(back_btn, ctrl.LinearLayoutParams(ctrl.LinearLayoutParams.WRAP_CONTENT, ctrl.LinearLayoutParams.MATCH_PARENT))
-                bar.addView(url_tv, ctrl.LinearLayoutParams(0, ctrl.LinearLayoutParams.MATCH_PARENT, 1.0))
-                bar.addView(close_btn, ctrl.LinearLayoutParams(ctrl.LinearLayoutParams.WRAP_CONTENT, ctrl.LinearLayoutParams.MATCH_PARENT))
+                    bar.addView(back_btn, ctrl.LinearLayoutParams(ctrl.LinearLayoutParams.WRAP_CONTENT, ctrl.LinearLayoutParams.MATCH_PARENT))
+                    bar.addView(url_tv, ctrl.LinearLayoutParams(0, ctrl.LinearLayoutParams.MATCH_PARENT, 1.0))
+                    bar.addView(close_btn, ctrl.LinearLayoutParams(ctrl.LinearLayoutParams.WRAP_CONTENT, ctrl.LinearLayoutParams.MATCH_PARENT))
 
-                bar_params = ctrl.FrameLayoutParams(ctrl.FrameLayoutParams.MATCH_PARENT, bar_h)
-                bar_params.gravity = ctrl.Gravity.TOP
+                    bar_params = ctrl.FrameLayoutParams(ctrl.FrameLayoutParams.MATCH_PARENT, bar_h)
+                    bar_params.gravity = ctrl.Gravity.TOP
 
-                wv = ctrl.WebView(activity)
-                settings = wv.getSettings()
-                settings.setJavaScriptEnabled(True)
-                settings.setDomStorageEnabled(True)
-                settings.setDatabaseEnabled(True)
-                settings.setUseWideViewPort(True)
-                settings.setLoadWithOverviewMode(True)
-                wv.setWebViewClient(ctrl._SafeWebViewClient(activity, ctrl.Intent, ctrl.Uri, ctrl))
+                    wv = ctrl.WebView(activity)
+                    settings = wv.getSettings()
+                    settings.setJavaScriptEnabled(True)
+                    settings.setDomStorageEnabled(True)
+                    settings.setDatabaseEnabled(True)
+                    settings.setUseWideViewPort(True)
+                    settings.setLoadWithOverviewMode(True)
+                    try:
+                        wv.setWebViewClient(ctrl._SafeWebViewClient(activity, ctrl.Intent, ctrl.Uri, ctrl))
+                    except Exception:
+                        WebViewClient = ctrl._autoclass("android.webkit.WebViewClient")
+                        wv.setWebViewClient(WebViewClient())
 
-                wv_params = ctrl.FrameLayoutParams(
-                    ctrl.FrameLayoutParams.MATCH_PARENT,
-                    ctrl.FrameLayoutParams.MATCH_PARENT,
-                )
-                wv_params.topMargin = bar_h
+                    wv_params = ctrl.FrameLayoutParams(
+                        ctrl.FrameLayoutParams.MATCH_PARENT,
+                        ctrl.FrameLayoutParams.MATCH_PARENT,
+                    )
+                    wv_params.topMargin = bar_h
 
-                activity.addContentView(wv, wv_params)
-                activity.addContentView(bar, bar_params)
+                    activity.addContentView(wv, wv_params)
+                    activity.addContentView(bar, bar_params)
 
-                wv.setVisibility(ctrl.View.GONE)
-                bar.setVisibility(ctrl.View.GONE)
+                    wv.setVisibility(ctrl.View.GONE)
+                    bar.setVisibility(ctrl.View.GONE)
 
-                ctrl.webview = wv
-                ctrl.top_bar = bar
-                ctrl.url_label = url_tv
+                    ctrl.webview = wv
+                    ctrl.top_bar = bar
+                    ctrl.url_label = url_tv
+                except Exception as exc:
+                    ctrl.last_error = str(exc)
 
             from android.runnable import run_on_ui_thread
 
             run_on_ui_thread(_create)()
-            return True
-        except Exception:
+            return self.webview is not None
+        except Exception as exc:
+            self.last_error = str(exc)
             return False
 
     def show_url(self, url):
         target = (url or "").strip()
         if not target:
-            return
+            return False
         if not target.startswith(("http://", "https://")):
             target = "https://" + target
         if not self.ensure_mounted():
-            return
+            return False
         try:
             from android.runnable import run_on_ui_thread
 
@@ -367,8 +378,10 @@ class AndroidWebViewController:
                     ctrl._set_visible_state(True)
 
             run_on_ui_thread(_load)()
-        except Exception:
-            pass
+            return True
+        except Exception as exc:
+            self.last_error = str(exc)
+            return False
 
     def go_back_or_close(self):
         if not self.available or self.webview is None or not self.visible:
@@ -412,7 +425,7 @@ class AndroidWebViewController:
     def run_human_fill(self, data_dict, on_result=None):
         if not self.available or self.webview is None or not self.visible:
             if callable(on_result):
-                Clock.schedule_once(lambda *_: on_result("WebView open nahi hai"), 0)
+                Clock.schedule_once(lambda *_: on_result("WebView band hai"), 0)
             return
         payload = json.dumps(data_dict)
         js_code = """
@@ -489,7 +502,7 @@ class BottomNavBar(BoxLayout):
         super().__init__(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(64),
+            height=dp(58),
             padding=[dp(8), dp(6)],
             spacing=dp(6),
             **kwargs,
@@ -503,7 +516,7 @@ class BottomNavBar(BoxLayout):
 
         self.buttons = {}
         for key, label in [("home", "Home"), ("download", "Download"), ("vpn", "VPN"), ("profile", "Profile")]:
-            btn = NeonButton(text=label, active=(key == "home"), radius=dp(12), font_size=sp(13))
+            btn = NeonButton(text=label, active=(key == "home"), radius=dp(12), font_size=sp(12))
             btn.bind(on_release=lambda _, k=key: on_select(k))
             self.buttons[key] = btn
             self.add_widget(btn)
@@ -549,20 +562,21 @@ class HomeScreen(Screen):
 
         content = BoxLayout(
             orientation="vertical",
-            padding=[dp(18), dp(24), dp(18), dp(16)],
-            spacing=dp(12),
+            padding=[dp(18), dp(16), dp(18), dp(14)],
+            spacing=dp(10),
             size_hint=(1, 1),
         )
 
-        content.add_widget(BoxLayout(size_hint_y=None, height=dp(260)))
+        # Keep upper art area open so there are no duplicate/overlapping controls
+        content.add_widget(BoxLayout(size_hint_y=None, height=dp(265)))
 
         url_card = NeonCard(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(52),
+            height=dp(50),
             padding=[dp(14), dp(6)],
             spacing=dp(8),
-            radius=dp(26),
+            radius=dp(25),
         )
         self.url_input = TextInput(
             text=DEFAULT_SIGNUP_URL,
@@ -577,7 +591,7 @@ class HomeScreen(Screen):
         go_btn = NeonButton(
             text="GO",
             size_hint=(None, None),
-            size=(dp(54), dp(38)),
+            size=(dp(52), dp(36)),
             active=True,
             radius=dp(18),
             font_size=sp(12),
@@ -590,21 +604,21 @@ class HomeScreen(Screen):
         control_card = NeonCard(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(52),
+            height=dp(50),
             padding=dp(6),
             spacing=dp(6),
-            radius=dp(26),
+            radius=dp(25),
         )
-        self.btn_start = NeonButton(text="START", active=False, radius=dp(20), font_size=sp(13))
+        self.btn_start = NeonButton(text="START", active=False, radius=dp(19), font_size=sp(12))
         self.btn_auto = NeonButton(
             text="AUTO",
             active=False,
             bg_rgba=RED_OFF,
-            radius=dp(20),
-            font_size=sp(13),
+            radius=dp(19),
+            font_size=sp(12),
             disabled=True,
         )
-        self.btn_off = NeonButton(text="OFF", active=True, radius=dp(20), font_size=sp(13))
+        self.btn_off = NeonButton(text="OFF", active=True, radius=dp(19), font_size=sp(12))
 
         self.btn_start.bind(on_release=lambda *_: self.trigger_start())
         self.btn_off.bind(on_release=lambda *_: self.trigger_off())
@@ -615,12 +629,12 @@ class HomeScreen(Screen):
         content.add_widget(control_card)
 
         self.status_lbl = Label(
-            text="Status: OFF",
+            text="OFF",
             color=TEXT_LIGHT,
             font_size=sp(12),
             bold=True,
             size_hint_y=None,
-            height=dp(26),
+            height=dp(24),
         )
         content.add_widget(self.status_lbl)
 
@@ -637,14 +651,16 @@ class HomeScreen(Screen):
         else:
             target = raw
         self.url_input.text = target
-        self.webview_ctrl.show_url(target)
+        ok = self.webview_ctrl.show_url(target)
+        if not ok:
+            self.status_lbl.text = "WebView error: {}".format(self.webview_ctrl.last_error or "Android only")
 
     def trigger_start(self):
         self.running = True
         self.btn_start.set_active(True)
         self.btn_off.set_active(False)
         self.btn_auto.set_active(True, custom_bg=GREEN_ACTIVE)
-        self.status_lbl.text = "Status: AUTO ACTIVE"
+        self.status_lbl.text = "AUTO ON"
 
         self.open_search_target()
         if self._auto_event is None:
@@ -659,7 +675,7 @@ class HomeScreen(Screen):
         self.btn_start.set_active(False)
         self.btn_off.set_active(True)
         self.btn_auto.set_active(False, custom_bg=RED_OFF)
-        self.status_lbl.text = "Status: OFF"
+        self.status_lbl.text = "OFF"
         self.webview_ctrl.hide()
 
     def _run_auto_step(self):
@@ -668,7 +684,7 @@ class HomeScreen(Screen):
         acc = generate_account_data()
         self.last_data = acc
         append_email_credential(acc["email"], acc["password"])
-        self.status_lbl.text = "Saved: {} | Filling...".format(acc["email"])
+        self.status_lbl.text = "{} | Filling...".format(acc["email"])
 
         def _on_js(msg):
             if self.running:
@@ -707,7 +723,7 @@ class DownloadScreen(Screen):
 
         self.file_box = TextInput(
             text="",
-            hint_text="Aaj ki file abhi khali hai. START dabane par entries yahan aayengi.",
+            hint_text="Aaj ki file khali hai. START dabane par entries yahan aayengi.",
             readonly=False,
             background_color=(0.07, 0.04, 0.13, 1),
             foreground_color=TEXT_LIGHT,
