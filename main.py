@@ -37,52 +37,53 @@ NAV_BG = (0.08, 0.05, 0.14, 0.98)
 DEFAULT_SIGNUP_URL = "https://accounts.google.com/signup"
 
 
-def _asset_path(filename: str) -> str:
+def _asset_path(filename):
     app = App.get_running_app()
-    base = app.user_data_dir if app and getattr(app, "user_data_dir", None) else ""
+    base = app.user_data_dir if (app and getattr(app, "user_data_dir", None)) else ""
     candidates = [
         os.path.join(os.getcwd(), "assets", filename),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", filename),
-        os.path.join(base, "assets", filename) if base else "",
     ]
+    if base:
+        candidates.append(os.path.join(base, "assets", filename))
     for p in candidates:
         if p and os.path.exists(p):
             return p
     return candidates[0]
 
 
-def _storage_dir() -> str:
+def _storage_dir():
     app = App.get_running_app()
-    base = app.user_data_dir if app and getattr(app, "user_data_dir", None) else os.getcwd()
+    base = app.user_data_dir if (app and getattr(app, "user_data_dir", None)) else os.getcwd()
     path = os.path.join(base, "apex_creator")
     os.makedirs(path, exist_ok=True)
     return path
 
 
-def _today_email_filename(dt: datetime.date | None = None) -> str:
-    d = dt or datetime.date.today()
-    return f"{d.day} {d.strftime('%B')} email file.txt"
+def _today_email_filename(dt=None):
+    d = dt if dt is not None else datetime.date.today()
+    return "{} {} email file.txt".format(d.day, d.strftime("%B"))
 
 
-def _today_email_filepath(dt: datetime.date | None = None) -> str:
+def _today_email_filepath(dt=None):
     return os.path.join(_storage_dir(), _today_email_filename(dt))
 
 
-def append_email_credential(email: str, password: str, dt: datetime.date | None = None) -> str:
+def append_email_credential(email, password, dt=None):
     filepath = _today_email_filepath(dt)
     clean_email = (email or "").strip()
     clean_pass = (password or "").strip()
     with open(filepath, "a", encoding="utf-8") as fh:
-        fh.write(f"{clean_email} {clean_pass}\n")
+        fh.write("{} {}\n".format(clean_email, clean_pass))
     return filepath
 
 
-def generate_account_pair() -> tuple[str, str]:
+def generate_account_pair():
     first_pool = ["aarav", "rohan", "kabir", "dev", "neha", "ananya", "priya", "diya", "liam", "noah"]
     last_pool = ["sharma", "verma", "patel", "nair", "mehta", "kapoor", "das", "rao", "miller", "cole"]
     rng = random.Random()
-    user = f"{rng.choice(first_pool)}{rng.choice(last_pool)}{rng.randint(100, 9999)}"
-    email = f"{user}@gmail.com"
+    user = "{}{}{}".format(rng.choice(first_pool), rng.choice(last_pool), rng.randint(100, 9999))
+    email = "{}@gmail.com".format(user)
     pw_chars = string.ascii_lowercase + string.digits
     password = "".join(rng.choice(pw_chars) for _ in range(9))
     return email, password
@@ -120,7 +121,12 @@ class NeonButton(ButtonBehavior, Label):
         self._accent = accent_rgba
         self._dim = dim_rgba
         self._radius = radius
-        initial_bg = self._custom_bg if self._custom_bg is not None else (self._accent if self._active else self._dim)
+        if self._custom_bg is not None:
+            initial_bg = self._custom_bg
+        elif self._active:
+            initial_bg = self._accent
+        else:
+            initial_bg = self._dim
         with self.canvas.before:
             self._bg_col = Color(*initial_bg)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._radius])
@@ -131,13 +137,15 @@ class NeonButton(ButtonBehavior, Label):
             )
         self.bind(pos=self._sync, size=self._sync)
 
-    def set_active(self, active: bool, custom_bg=None):
+    def set_active(self, active, custom_bg=None):
         self._active = active
         self._custom_bg = custom_bg
         if custom_bg is not None:
             self._bg_col.rgba = custom_bg
+        elif self._active:
+            self._bg_col.rgba = self._accent
         else:
-            self._bg_col.rgba = self._accent if self._active else self._dim
+            self._bg_col.rgba = self._dim
 
     def _sync(self, *_):
         self._bg.pos = self.pos
@@ -154,7 +162,7 @@ class CircleIconButton(ButtonBehavior, Label):
             Color(*CARD_DARK)
             self._fill = Ellipse(pos=self.pos, size=self.size)
             Color(*CARD_BORDER)
-            self._ring = Line(circle=(self.center_x, self.center_y, min(self.width, self.height) / 2), width=1.4)
+            self._ring = Line(circle=(self.center_x, self.center_y, 1.0), width=1.4)
         self.bind(pos=self._sync, size=self._sync)
 
     def _sync(self, *_):
@@ -176,8 +184,6 @@ class AndroidWebViewController:
                 self.PythonActivity = autoclass("org.kivy.android.PythonActivity")
                 self.WebView = autoclass("android.webkit.WebView")
                 self.WebViewClient = autoclass("android.webkit.WebViewClient")
-                self.CookieManager = autoclass("android.webkit.CookieManager")
-                self.WebStorage = autoclass("android.webkit.WebStorage")
                 self.ViewGroupLayoutParams = autoclass("android.view.ViewGroup$LayoutParams")
                 self.available = True
             except Exception:
@@ -188,23 +194,27 @@ class AndroidWebViewController:
             return self.webview is not None
         try:
             activity = self.PythonActivity.mActivity
+            View = self._autoclass("android.view.View")
+            WebView = self.WebView
+            WebViewClient = self.WebViewClient
+            params = self.ViewGroupLayoutParams(
+                self.ViewGroupLayoutParams.MATCH_PARENT,
+                self.ViewGroupLayoutParams.MATCH_PARENT,
+            )
+            ctrl = self
 
             def _create():
-                wv = self.WebView(activity)
+                wv = WebView(activity)
                 settings = wv.getSettings()
                 settings.setJavaScriptEnabled(True)
                 settings.setDomStorageEnabled(True)
                 settings.setDatabaseEnabled(True)
                 settings.setUseWideViewPort(True)
                 settings.setLoadWithOverviewMode(True)
-                wv.setWebViewClient(self.WebViewClient())
-                params = self.ViewGroupLayoutParams(
-                    self.ViewGroupLayoutParams.MATCH_PARENT,
-                    self.ViewGroupLayoutParams.MATCH_PARENT,
-                )
+                wv.setWebViewClient(WebViewClient())
                 activity.addContentView(wv, params)
-                wv.setVisibility(self._autoclass("android.view.View").GONE)
-                self.webview = wv
+                wv.setVisibility(View.GONE)
+                ctrl.webview = wv
 
             from android.runnable import run_on_ui_thread
 
@@ -213,7 +223,7 @@ class AndroidWebViewController:
         except Exception:
             return False
 
-    def show_url(self, url: str):
+    def show_url(self, url):
         target = (url or "").strip()
         if not target:
             return
@@ -269,7 +279,7 @@ class BottomNavBar(BoxLayout):
             self.buttons[key] = btn
             self.add_widget(btn)
 
-    def set_current(self, active_key: str):
+    def set_current(self, active_key):
         for k, b in self.buttons.items():
             b.set_active(k == active_key)
 
@@ -280,7 +290,7 @@ class BottomNavBar(BoxLayout):
 
 
 class HomeScreen(Screen):
-    def __init__(self, webview_ctrl: AndroidWebViewController, on_switch_tab, **kwargs):
+    def __init__(self, webview_ctrl, on_switch_tab, **kwargs):
         super().__init__(**kwargs)
         self.webview_ctrl = webview_ctrl
         self.on_switch_tab = on_switch_tab
@@ -289,7 +299,6 @@ class HomeScreen(Screen):
 
         root = FloatLayout()
 
-        # User-provided interface image as full background
         bg_img_path = _asset_path("home_bg.jpg")
         self.bg_image = Image(
             source=bg_img_path,
@@ -383,7 +392,7 @@ class HomeScreen(Screen):
     def open_search_target(self):
         raw = (self.url_input.text or "").strip() or DEFAULT_SIGNUP_URL
         if " " in raw or "." not in raw:
-            target = f"https://www.google.com/search?q={quote(raw)}"
+            target = "https://www.google.com/search?q={}".format(quote(raw))
         elif not raw.startswith(("http://", "https://")):
             target = "https://" + raw
         else:
@@ -473,7 +482,7 @@ class DownloadScreen(Screen):
 
     def load_today_file(self):
         path = _today_email_filepath()
-        self.file_header.text = f"Today File: {os.path.basename(path)}\n{path}"
+        self.file_header.text = "Today File: {}\n{}".format(os.path.basename(path), path)
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as fh:
                 self.file_box.text = fh.read()
@@ -536,4 +545,7 @@ class VpnScreen(Screen):
                 multiline=False,
                 size_hint_y=None,
                 height=38,
-                background_color=(0
+                background_color=(0.12, 0.06, 0.21, 1),
+                foreground_color=TEXT_LIGHT,
+                cursor_color=PURPLE_GLOW,
+    
