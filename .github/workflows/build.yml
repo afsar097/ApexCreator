@@ -22,9 +22,9 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: apex-buildozer-v10-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
+          key: apex-buildozer-v11-${{ hashFiles('buildozer.spec', 'main.py', 'assets/logo.png') }}
           restore-keys: |
-            apex-buildozer-v10-
+            apex-buildozer-v11-
 
       - name: Install system packages and Buildozer
         run: |
@@ -68,7 +68,7 @@ jobs:
             yes | JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$SDK_ROOT/tools/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
           fi
 
-      - name: Patch buildozer.spec & python-for-android and Build APK
+      - name: Patch buildozer.spec & recipes and Build APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
@@ -81,12 +81,19 @@ jobs:
           if spec_path.exists():
               txt = spec_path.read_text(errors="ignore")
               new_lines = []
+              has_arch = False
               for line in txt.splitlines(keepends=True):
-                  if line.strip().startswith("requirements"):
+                  s = line.strip()
+                  if s.startswith("requirements"):
                       cleaned = line.replace(",faker", "").replace("faker,", "").replace("faker", "")
                       new_lines.append(cleaned)
+                  elif s.startswith("android.archs"):
+                      new_lines.append("android.archs = arm64-v8a\n")
+                      has_arch = True
                   else:
                       new_lines.append(line)
+              if not has_arch:
+                  new_lines.append("\nandroid.archs = arm64-v8a\n")
               spec_path.write_text("".join(new_lines))
 
           for base in [pathlib.Path("/home/runner"), pathlib.Path.cwd()]:
@@ -131,10 +138,16 @@ jobs:
               rc = proc.wait()
 
           if rc != 0 and log_path.exists():
-              print("\n========== TAIL OF BUILDOZER LOG ==========")
-              for ln in log_path.read_text(errors="replace").splitlines()[-60:]:
+              print("\n========== LAST ERROR LINES SUMMARY ==========")
+              lines = log_path.read_text(errors="replace").splitlines()
+              interesting = [
+                  ln for ln in lines
+                  if any(k in ln.lower() for k in ["error:", "exception", "traceback", "no matching distribution", "failed"])
+                  and "0 failed on import" not in ln.lower()
+              ]
+              for ln in interesting[-45:]:
                   print(ln)
-              print("===========================================\n")
+              print("==============================================\n")
 
           raise SystemExit(rc)
           PYEOF
