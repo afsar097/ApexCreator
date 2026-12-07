@@ -1,4 +1,5 @@
 import datetime
+import json
 import os
 import random
 import string
@@ -8,6 +9,7 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.metrics import dp, sp
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
@@ -18,10 +20,11 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
-try:
-    Window.size = (412, 860)
-except Exception:
-    pass
+if platform != "android":
+    try:
+        Window.size = (412, 860)
+    except Exception:
+        pass
 
 BG_DARK = (0.04, 0.02, 0.08, 1)
 CARD_DARK = (0.09, 0.05, 0.16, 0.88)
@@ -31,7 +34,7 @@ PURPLE_DIM = (0.18, 0.08, 0.30, 0.88)
 GREEN_ACTIVE = (0.12, 0.72, 0.32, 1)
 RED_OFF = (0.78, 0.16, 0.24, 1)
 TEXT_LIGHT = (0.96, 0.94, 1.0, 1)
-TEXT_MUTED = (0.68, 0.63, 0.82, 1)
+TEXT_MUTED = (0.76, 0.70, 0.90, 1)
 NAV_BG = (0.08, 0.05, 0.14, 0.98)
 
 DEFAULT_SIGNUP_URL = "https://accounts.google.com/signup"
@@ -78,19 +81,28 @@ def append_email_credential(email, password, dt=None):
     return filepath
 
 
-def generate_account_pair():
-    first_pool = ["aarav", "rohan", "kabir", "dev", "neha", "ananya", "priya", "diya", "liam", "noah"]
-    last_pool = ["sharma", "verma", "patel", "nair", "mehta", "kapoor", "das", "rao", "miller", "cole"]
+def generate_account_data():
+    first_pool = ["Aarav", "Rohan", "Kabir", "Dev", "Neha", "Ananya", "Priya", "Diya", "Liam", "Noah"]
+    last_pool = ["Sharma", "Verma", "Patel", "Nair", "Mehta", "Kapoor", "Das", "Rao", "Miller", "Cole"]
     rng = random.Random()
-    user = "{}{}{}".format(rng.choice(first_pool), rng.choice(last_pool), rng.randint(100, 9999))
-    email = "{}@gmail.com".format(user)
+    fn = rng.choice(first_pool)
+    ln = rng.choice(last_pool)
+    num = rng.randint(100, 9999)
+    username = "{}{}{}".format(fn.lower(), ln.lower(), num)
+    email = "{}@gmail.com".format(username)
     pw_chars = string.ascii_lowercase + string.digits
     password = "".join(rng.choice(pw_chars) for _ in range(9))
-    return email, password
+    return {
+        "first_name": fn,
+        "last_name": ln,
+        "username": username,
+        "email": email,
+        "password": password,
+    }
 
 
 class NeonCard(BoxLayout):
-    def __init__(self, fill_rgba=CARD_DARK, border_rgba=CARD_BORDER, radius=18, **kwargs):
+    def __init__(self, fill_rgba=CARD_DARK, border_rgba=CARD_BORDER, radius=dp(18), **kwargs):
         super().__init__(**kwargs)
         self._fill_rgba = fill_rgba
         self._border_rgba = border_rgba
@@ -101,7 +113,7 @@ class NeonCard(BoxLayout):
             self._line_col = Color(*self._border_rgba)
             self._line = Line(
                 rounded_rectangle=(self.x, self.y, self.width, self.height, self._radius),
-                width=1.4,
+                width=dp(1.4),
             )
         self.bind(pos=self._update_canvas, size=self._update_canvas)
 
@@ -112,7 +124,7 @@ class NeonCard(BoxLayout):
 
 
 class NeonButton(ButtonBehavior, Label):
-    def __init__(self, active=False, bg_rgba=None, accent_rgba=PURPLE_GLOW, dim_rgba=PURPLE_DIM, radius=16, **kwargs):
+    def __init__(self, active=False, bg_rgba=None, accent_rgba=PURPLE_GLOW, dim_rgba=PURPLE_DIM, radius=dp(16), **kwargs):
         kwargs.setdefault("color", TEXT_LIGHT)
         kwargs.setdefault("bold", True)
         super().__init__(**kwargs)
@@ -133,7 +145,7 @@ class NeonButton(ButtonBehavior, Label):
             self._bd_col = Color(*self._accent)
             self._bd = Line(
                 rounded_rectangle=(self.x, self.y, self.width, self.height, self._radius),
-                width=1.3,
+                width=dp(1.3),
             )
         self.bind(pos=self._sync, size=self._sync)
 
@@ -153,68 +165,177 @@ class NeonButton(ButtonBehavior, Label):
         self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._radius)
 
 
-class CircleIconButton(ButtonBehavior, Label):
-    def __init__(self, **kwargs):
-        kwargs.setdefault("color", TEXT_LIGHT)
-        kwargs.setdefault("bold", True)
-        super().__init__(**kwargs)
-        with self.canvas.before:
-            Color(*CARD_DARK)
-            self._fill = Ellipse(pos=self.pos, size=self.size)
-            Color(*CARD_BORDER)
-            self._ring = Line(circle=(self.center_x, self.center_y, 1.0), width=1.4)
-        self.bind(pos=self._sync, size=self._sync)
-
-    def _sync(self, *_):
-        self._fill.pos = self.pos
-        self._fill.size = self.size
-        r = max(1.0, min(self.width, self.height) / 2.0)
-        self._ring.circle = (self.center_x, self.center_y, r)
-
-
 class AndroidWebViewController:
-    def __init__(self):
+    def __init__(self, on_visibility_change=None):
         self.webview = None
+        self.top_bar = None
+        self.url_label = None
+        self.visible = False
         self.available = False
+        self.on_visibility_change = on_visibility_change
+
         if platform == "android":
             try:
-                from jnius import autoclass
+                from jnius import autoclass, PythonJavaClass, java_method
 
                 self._autoclass = autoclass
                 self.PythonActivity = autoclass("org.kivy.android.PythonActivity")
                 self.WebView = autoclass("android.webkit.WebView")
                 self.WebViewClient = autoclass("android.webkit.WebViewClient")
-                self.ViewGroupLayoutParams = autoclass("android.view.ViewGroup$LayoutParams")
+                self.Intent = autoclass("android.content.Intent")
+                self.Uri = autoclass("android.net.Uri")
+                self.Color = autoclass("android.graphics.Color")
+                self.Gravity = autoclass("android.view.Gravity")
+                self.LinearLayout = autoclass("android.widget.LinearLayout")
+                self.Button = autoclass("android.widget.Button")
+                self.TextView = autoclass("android.widget.TextView")
+                self.FrameLayoutParams = autoclass("android.widget.FrameLayout$LayoutParams")
+                self.LinearLayoutParams = autoclass("android.widget.LinearLayout$LayoutParams")
+                self.View = autoclass("android.view.View")
+
+                class SafeWebViewClient(PythonJavaClass):
+                    __javainterfaces__ = ["android/webkit/WebViewClient"]
+                    __javacontext__ = "app"
+
+                    def __init__(self, activity, intent_cls, uri_cls, ctrl):
+                        super().__init__()
+                        self._activity = activity
+                        self._Intent = intent_cls
+                        self._Uri = uri_cls
+                        self._ctrl = ctrl
+
+                    @java_method("(Landroid/webkit/WebView;Ljava/lang/String;)V")
+                    def onPageFinished(self, view, url):
+                        if self._ctrl.url_label is not None and url:
+                            self._ctrl.url_label.setText(url)
+
+                    @java_method("(Landroid/webkit/WebView;Ljava/lang/String;)Z")
+                    def shouldOverrideUrlLoading(self, view, url):
+                        if not url:
+                            return False
+                        if url.startswith("http://") or url.startswith("https://"):
+                            return False
+                        if url.startswith("intent://"):
+                            try:
+                                intent = self._Intent.parseUri(url, self._Intent.URI_INTENT_SCHEME)
+                                fallback = intent.getStringExtra("browser_fallback_url")
+                                if fallback:
+                                    view.loadUrl(fallback)
+                                    return True
+                                pkg = intent.getPackage()
+                                if pkg:
+                                    self._activity.startActivity(intent)
+                                    return True
+                            except Exception:
+                                pass
+                            return True
+                        try:
+                            ext = self._Intent(self._Intent.ACTION_VIEW, self._Uri.parse(url))
+                            self._activity.startActivity(ext)
+                            return True
+                        except Exception:
+                            return True
+
+                class BackClickListener(PythonJavaClass):
+                    __javainterfaces__ = ["android/view/View$OnClickListener"]
+                    __javacontext__ = "app"
+
+                    def __init__(self, ctrl):
+                        super().__init__()
+                        self._ctrl = ctrl
+
+                    @java_method("(Landroid/view/View;)V")
+                    def onClick(self, v):
+                        self._ctrl.go_back_or_close()
+
+                class CloseClickListener(PythonJavaClass):
+                    __javainterfaces__ = ["android/view/View$OnClickListener"]
+                    __javacontext__ = "app"
+
+                    def __init__(self, ctrl):
+                        super().__init__()
+                        self._ctrl = ctrl
+
+                    @java_method("(Landroid/view/View;)V")
+                    def onClick(self, v):
+                        self._ctrl.hide()
+
+                self._SafeWebViewClient = SafeWebViewClient
+                self._BackClickListener = BackClickListener
+                self._CloseClickListener = CloseClickListener
                 self.available = True
             except Exception:
                 self.available = False
+
+    def _set_visible_state(self, is_vis):
+        self.visible = is_vis
+        if callable(self.on_visibility_change):
+            Clock.schedule_once(lambda *_: self.on_visibility_change(is_vis), 0)
 
     def ensure_mounted(self):
         if not self.available or self.webview is not None:
             return self.webview is not None
         try:
             activity = self.PythonActivity.mActivity
-            View = self._autoclass("android.view.View")
-            WebView = self.WebView
-            WebViewClient = self.WebViewClient
-            params = self.ViewGroupLayoutParams(
-                self.ViewGroupLayoutParams.MATCH_PARENT,
-                self.ViewGroupLayoutParams.MATCH_PARENT,
-            )
             ctrl = self
+            bar_h = int(dp(48))
 
             def _create():
-                wv = WebView(activity)
+                bar = ctrl.LinearLayout(activity)
+                bar.setOrientation(ctrl.LinearLayout.HORIZONTAL)
+                bar.setGravity(ctrl.Gravity.CENTER_VERTICAL)
+                bar.setBackgroundColor(ctrl.Color.parseColor("#140826"))
+                bar.setPadding(int(dp(8)), int(dp(4)), int(dp(8)), int(dp(4)))
+
+                back_btn = ctrl.Button(activity)
+                back_btn.setText("< Back")
+                back_btn.setTextColor(ctrl.Color.WHITE)
+                back_btn.setBackgroundColor(ctrl.Color.parseColor("#6A24C8"))
+                back_btn.setOnClickListener(ctrl._BackClickListener(ctrl))
+
+                url_tv = ctrl.TextView(activity)
+                url_tv.setText(DEFAULT_SIGNUP_URL)
+                url_tv.setTextColor(ctrl.Color.parseColor("#E5DCFF"))
+                url_tv.setSingleLine(True)
+                url_tv.setPadding(int(dp(10)), 0, int(dp(10)), 0)
+
+                close_btn = ctrl.Button(activity)
+                close_btn.setText("X")
+                close_btn.setTextColor(ctrl.Color.WHITE)
+                close_btn.setBackgroundColor(ctrl.Color.parseColor("#9E1B32"))
+                close_btn.setOnClickListener(ctrl._CloseClickListener(ctrl))
+
+                bar.addView(back_btn, ctrl.LinearLayoutParams(ctrl.LinearLayoutParams.WRAP_CONTENT, ctrl.LinearLayoutParams.MATCH_PARENT))
+                bar.addView(url_tv, ctrl.LinearLayoutParams(0, ctrl.LinearLayoutParams.MATCH_PARENT, 1.0))
+                bar.addView(close_btn, ctrl.LinearLayoutParams(ctrl.LinearLayoutParams.WRAP_CONTENT, ctrl.LinearLayoutParams.MATCH_PARENT))
+
+                bar_params = ctrl.FrameLayoutParams(ctrl.FrameLayoutParams.MATCH_PARENT, bar_h)
+                bar_params.gravity = ctrl.Gravity.TOP
+
+                wv = ctrl.WebView(activity)
                 settings = wv.getSettings()
                 settings.setJavaScriptEnabled(True)
                 settings.setDomStorageEnabled(True)
                 settings.setDatabaseEnabled(True)
                 settings.setUseWideViewPort(True)
                 settings.setLoadWithOverviewMode(True)
-                wv.setWebViewClient(WebViewClient())
-                activity.addContentView(wv, params)
-                wv.setVisibility(View.GONE)
+                wv.setWebViewClient(ctrl._SafeWebViewClient(activity, ctrl.Intent, ctrl.Uri, ctrl))
+
+                wv_params = ctrl.FrameLayoutParams(
+                    ctrl.FrameLayoutParams.MATCH_PARENT,
+                    ctrl.FrameLayoutParams.MATCH_PARENT,
+                )
+                wv_params.topMargin = bar_h
+
+                activity.addContentView(wv, wv_params)
+                activity.addContentView(bar, bar_params)
+
+                wv.setVisibility(ctrl.View.GONE)
+                bar.setVisibility(ctrl.View.GONE)
+
                 ctrl.webview = wv
+                ctrl.top_bar = bar
+                ctrl.url_label = url_tv
 
             from android.runnable import run_on_ui_thread
 
@@ -234,47 +355,168 @@ class AndroidWebViewController:
         try:
             from android.runnable import run_on_ui_thread
 
-            View = self._autoclass("android.view.View")
-            wv = self.webview
+            ctrl = self
 
             def _load():
-                wv.setVisibility(View.VISIBLE)
-                wv.loadUrl(target)
+                if ctrl.webview is not None and ctrl.top_bar is not None:
+                    ctrl.webview.setVisibility(ctrl.View.VISIBLE)
+                    ctrl.top_bar.setVisibility(ctrl.View.VISIBLE)
+                    if ctrl.url_label is not None:
+                        ctrl.url_label.setText(target)
+                    ctrl.webview.loadUrl(target)
+                    ctrl._set_visible_state(True)
 
             run_on_ui_thread(_load)()
         except Exception:
             pass
 
+    def go_back_or_close(self):
+        if not self.available or self.webview is None or not self.visible:
+            return False
+        try:
+            from android.runnable import run_on_ui_thread
+
+            ctrl = self
+
+            def _back():
+                if ctrl.webview is not None and ctrl.webview.canGoBack():
+                    ctrl.webview.goBack()
+                else:
+                    ctrl.hide()
+
+            run_on_ui_thread(_back)()
+            return True
+        except Exception:
+            return False
+
     def hide(self):
         if not self.available or self.webview is None:
+            self._set_visible_state(False)
             return
         try:
             from android.runnable import run_on_ui_thread
 
-            View = self._autoclass("android.view.View")
-            wv = self.webview
+            ctrl = self
 
             def _hide():
-                wv.setVisibility(View.GONE)
+                if ctrl.webview is not None:
+                    ctrl.webview.setVisibility(ctrl.View.GONE)
+                if ctrl.top_bar is not None:
+                    ctrl.top_bar.setVisibility(ctrl.View.GONE)
+                ctrl._set_visible_state(False)
 
             run_on_ui_thread(_hide)()
         except Exception:
             pass
 
+    def run_human_fill(self, data_dict, on_result=None):
+        if not self.available or self.webview is None or not self.visible:
+            if callable(on_result):
+                Clock.schedule_once(lambda *_: on_result("WebView open nahi hai"), 0)
+            return
+        payload = json.dumps(data_dict)
+        js_code = """
+        (function() {
+            const data = %s;
+            function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+            function findField(selectors) {
+                for (const s of selectors) {
+                    const el = document.querySelector(s);
+                    if (el && !el.disabled && el.offsetParent !== null) return el;
+                }
+                return null;
+            }
+            async function humanType(el, text) {
+                if (!el || !text) return false;
+                el.focus();
+                el.click();
+                el.value = '';
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                for (let i = 0; i < text.length; i++) {
+                    const ch = text[i];
+                    el.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
+                    el.value += ch;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
+                    await sleep(65 + Math.floor(Math.random() * 55));
+                }
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                el.blur();
+                return true;
+            }
+            (async function() {
+                let filled = [];
+                const fn = findField(['input[name="firstName"]', '#firstName', 'input[autocomplete="given-name"]']);
+                if (fn) { await humanType(fn, data.first_name); filled.push('firstName'); }
+                const ln = findField(['input[name="lastName"]', '#lastName', 'input[autocomplete="family-name"]']);
+                if (ln) { await humanType(ln, data.last_name); filled.push('lastName'); }
+                const usr = findField(['input[name="Username"]', 'input[type="email"]', '#username']);
+                if (usr) { await humanType(usr, data.username); filled.push('username'); }
+                const pw = findField(['input[name="Passwd"]', 'input[type="password"]', 'input[name="password"]']);
+                if (pw) { await humanType(pw, data.password); filled.push('password'); }
+                const pw2 = findField(['input[name="ConfirmPasswd"]', 'input[name="confirmPassword"]']);
+                if (pw2) { await humanType(pw2, data.password); filled.push('confirmPassword'); }
+                const nextBtn = Array.from(document.querySelectorAll('button, div[role="button"], input[type="submit"]'))
+                    .find(b => /next|continue/i.test((b.innerText || b.value || '').trim()));
+                if (nextBtn && filled.length > 0) {
+                    await sleep(250);
+                    nextBtn.click();
+                    filled.push('next');
+                }
+                return filled.length ? ('Typed: ' + filled.join(', ')) : 'Form fields nahi mile';
+            })();
+        })();
+        """ % payload
+        try:
+            from jnius import PythonJavaClass, java_method
+            from android.runnable import run_on_ui_thread
+
+            ctrl = self
+
+            class JsCallback(PythonJavaClass):
+                __javainterfaces__ = ["android/webkit/ValueCallback"]
+                __javacontext__ = "app"
+
+                def __init__(self, cb):
+                    super().__init__()
+                    self._cb = cb
+
+                @java_method("(Ljava/lang/Object;)V")
+                def onReceiveValue(self, value):
+                    msg = str(value) if value is not None else "Done"
+                    if callable(self._cb):
+                        Clock.schedule_once(lambda *_: self._cb(msg), 0)
+
+            def _eval():
+                if ctrl.webview is not None:
+                    ctrl.webview.evaluateJavascript(js_code, JsCallback(on_result))
+
+            run_on_ui_thread(_eval)()
+        except Exception as exc:
+            if callable(on_result):
+                Clock.schedule_once(lambda *_: on_result("JS error: {}".format(exc)), 0)
+
 
 class BottomNavBar(BoxLayout):
     def __init__(self, on_select, **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=64, padding=[8, 6], spacing=6, **kwargs)
+        super().__init__(
+            orientation="horizontal",
+            size_hint_y=None,
+            height=dp(64),
+            padding=[dp(8), dp(6)],
+            spacing=dp(6),
+            **kwargs,
+        )
         with self.canvas.before:
             Color(*NAV_BG)
             self._bg = Rectangle(pos=self.pos, size=self.size)
             Color(*CARD_BORDER)
-            self._top_line = Line(points=[self.x, self.top, self.right, self.top], width=1.1)
+            self._top_line = Line(points=[self.x, self.top, self.right, self.top], width=dp(1.1))
         self.bind(pos=self._sync, size=self._sync)
 
         self.buttons = {}
         for key, label in [("home", "Home"), ("download", "Download"), ("vpn", "VPN"), ("profile", "Profile")]:
-            btn = NeonButton(text=label, active=(key == "home"), radius=12, font_size="13sp")
+            btn = NeonButton(text=label, active=(key == "home"), radius=dp(12), font_size=sp(13))
             btn.bind(on_release=lambda _, k=key: on_select(k))
             self.buttons[key] = btn
             self.add_widget(btn)
@@ -295,60 +537,47 @@ class HomeScreen(Screen):
         self.webview_ctrl = webview_ctrl
         self.on_switch_tab = on_switch_tab
         self.running = False
-        self._cycle_event = None
+        self._auto_event = None
+        self.last_data = None
 
-        root = FloatLayout()
+        root = FloatLayout(size_hint=(1, 1))
+
+        with root.canvas.before:
+            Color(*BG_DARK)
+            self._bg_rect = Rectangle(pos=root.pos, size=root.size)
+        root.bind(
+            pos=lambda _, val: setattr(self._bg_rect, "pos", val),
+            size=lambda _, val: setattr(self._bg_rect, "size", val),
+        )
 
         bg_img_path = _asset_path("home_bg.jpg")
-        self.bg_image = Image(
-            source=bg_img_path,
-            allow_stretch=True,
-            keep_ratio=False,
+        if os.path.exists(bg_img_path):
+            root.add_widget(Image(
+                source=bg_img_path,
+                allow_stretch=True,
+                keep_ratio=False,
+                size_hint=(1, 1),
+                pos_hint={"x": 0, "y": 0},
+            ))
+
+        content = BoxLayout(
+            orientation="vertical",
+            padding=[dp(18), dp(24), dp(18), dp(16)],
+            spacing=dp(12),
             size_hint=(1, 1),
-            pos_hint={"x": 0, "y": 0},
         )
-        root.add_widget(self.bg_image)
 
-        content = BoxLayout(orientation="vertical", padding=[18, 16, 18, 12], spacing=14, size_hint=(1, 1))
+        # Space aligned cleanly with reference layout while keeping controls easy to tap
+        content.add_widget(BoxLayout(size_hint_y=None, height=dp(260)))
 
-        top_row = BoxLayout(size_hint_y=None, height=48)
-        menu_btn = CircleIconButton(text="=", size_hint=(None, None), size=(46, 46), font_size="20sp")
-        menu_btn.bind(on_release=lambda *_: self.on_switch_tab("profile"))
-        badge_btn = CircleIconButton(text="AC", size_hint=(None, None), size=(46, 46), font_size="13sp")
-        badge_btn.bind(on_release=lambda *_: self.on_switch_tab("vpn"))
-        top_row.add_widget(menu_btn)
-        top_row.add_widget(BoxLayout())
-        top_row.add_widget(badge_btn)
-        content.add_widget(top_row)
-
-        logo_box = BoxLayout(size_hint_y=None, height=138)
-        logo_path = _asset_path("logo.png")
-        if os.path.exists(logo_path):
-            logo_box.add_widget(Image(source=logo_path, allow_stretch=True, keep_ratio=True))
-        else:
-            logo_box.add_widget(Label(text="APEX", bold=True, font_size="30sp", color=TEXT_LIGHT))
-        content.add_widget(logo_box)
-
-        title_box = BoxLayout(orientation="vertical", size_hint_y=None, height=62, spacing=2)
-        title_box.add_widget(Label(
-            text="APEX CREATOR",
-            bold=True,
-            font_size="26sp",
-            color=TEXT_LIGHT,
+        url_card = NeonCard(
+            orientation="horizontal",
             size_hint_y=None,
-            height=34,
-        ))
-        title_box.add_widget(Label(
-            text="BROWSER",
-            bold=True,
-            font_size="15sp",
-            color=(0.74, 0.48, 1.0, 1),
-            size_hint_y=None,
-            height=24,
-        ))
-        content.add_widget(title_box)
-
-        url_card = NeonCard(orientation="horizontal", size_hint_y=None, height=54, padding=[14, 6], spacing=8, radius=27)
+            height=dp(52),
+            padding=[dp(14), dp(6)],
+            spacing=dp(8),
+            radius=dp(26),
+        )
         self.url_input = TextInput(
             text=DEFAULT_SIGNUP_URL,
             hint_text="Search or enter URL",
@@ -356,26 +585,40 @@ class HomeScreen(Screen):
             background_color=(0, 0, 0, 0),
             foreground_color=TEXT_LIGHT,
             cursor_color=PURPLE_GLOW,
-            font_size="14sp",
+            font_size=sp(13),
         )
         self.url_input.bind(on_text_validate=lambda *_: self.open_search_target())
-        go_btn = NeonButton(text="GO", size_hint=(None, None), size=(56, 38), active=True, radius=18, font_size="12sp")
+        go_btn = NeonButton(
+            text="GO",
+            size_hint=(None, None),
+            size=(dp(54), dp(38)),
+            active=True,
+            radius=dp(18),
+            font_size=sp(12),
+        )
         go_btn.bind(on_release=lambda *_: self.open_search_target())
         url_card.add_widget(self.url_input)
         url_card.add_widget(go_btn)
         content.add_widget(url_card)
 
-        control_card = NeonCard(orientation="horizontal", size_hint_y=None, height=54, padding=6, spacing=6, radius=27)
-        self.btn_start = NeonButton(text="START", active=False, radius=21, font_size="13sp")
+        control_card = NeonCard(
+            orientation="horizontal",
+            size_hint_y=None,
+            height=dp(52),
+            padding=dp(6),
+            spacing=dp(6),
+            radius=dp(26),
+        )
+        self.btn_start = NeonButton(text="START", active=False, radius=dp(20), font_size=sp(13))
         self.btn_auto = NeonButton(
             text="AUTO",
             active=False,
             bg_rgba=RED_OFF,
-            radius=21,
-            font_size="13sp",
+            radius=dp(20),
+            font_size=sp(13),
             disabled=True,
         )
-        self.btn_off = NeonButton(text="OFF", active=True, radius=21, font_size="13sp")
+        self.btn_off = NeonButton(text="OFF", active=True, radius=dp(20), font_size=sp(13))
 
         self.btn_start.bind(on_release=lambda *_: self.trigger_start())
         self.btn_off.bind(on_release=lambda *_: self.trigger_off())
@@ -384,6 +627,16 @@ class HomeScreen(Screen):
         control_card.add_widget(self.btn_auto)
         control_card.add_widget(self.btn_off)
         content.add_widget(control_card)
+
+        self.status_lbl = Label(
+            text="Status: OFF",
+            color=TEXT_LIGHT,
+            font_size=sp(12),
+            bold=True,
+            size_hint_y=None,
+            height=dp(26),
+        )
+        content.add_widget(self.status_lbl)
 
         content.add_widget(BoxLayout())
         root.add_widget(content)
@@ -405,52 +658,62 @@ class HomeScreen(Screen):
         self.btn_start.set_active(True)
         self.btn_off.set_active(False)
         self.btn_auto.set_active(True, custom_bg=GREEN_ACTIVE)
+        self.status_lbl.text = "Status: AUTO ACTIVE (Human typing...)"
 
         self.open_search_target()
-        if self._cycle_event is None:
-            self._cycle_event = Clock.schedule_interval(lambda *_: self._record_account_entry(), 5.0)
-        Clock.schedule_once(lambda *_: self._record_account_entry(), 1.0)
+        if self._auto_event is None:
+            self._auto_event = Clock.schedule_interval(lambda *_: self._run_auto_step(), 6.0)
+        Clock.schedule_once(lambda *_: self._run_auto_step(), 2.5)
 
     def trigger_off(self):
         self.running = False
-        if self._cycle_event is not None:
-            self._cycle_event.cancel()
-            self._cycle_event = None
+        if self._auto_event is not None:
+            self._auto_event.cancel()
+            self._auto_event = None
         self.btn_start.set_active(False)
         self.btn_off.set_active(True)
         self.btn_auto.set_active(False, custom_bg=RED_OFF)
+        self.status_lbl.text = "Status: OFF"
         self.webview_ctrl.hide()
 
-    def _record_account_entry(self):
+    def _run_auto_step(self):
         if not self.running:
             return
-        email, password = generate_account_pair()
-        append_email_credential(email, password)
+        acc = generate_account_data()
+        self.last_data = acc
+        append_email_credential(acc["email"], acc["password"])
+        self.status_lbl.text = "Saved: {} | Typing...".format(acc["email"])
+
+        def _on_js(msg):
+            if self.running:
+                self.status_lbl.text = "{} | {}".format(acc["email"], msg)
+
+        self.webview_ctrl.run_human_fill(acc, on_result=_on_js)
 
 
 class DownloadScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        layout = BoxLayout(orientation="vertical", spacing=10, padding=[14, 14, 14, 10])
+        layout = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(14), dp(14), dp(14), dp(10)])
 
         layout.add_widget(Label(
             text="DOWNLOADS",
             bold=True,
-            font_size="20sp",
+            font_size=sp(20),
             color=TEXT_LIGHT,
             size_hint_y=None,
-            height=40,
+            height=dp(40),
             halign="left",
         ))
 
-        card = NeonCard(orientation="vertical", padding=12, spacing=8, radius=18)
+        card = NeonCard(orientation="vertical", padding=dp(12), spacing=dp(8), radius=dp(18))
         self.file_header = Label(
             text="",
             bold=True,
             color=TEXT_LIGHT,
-            font_size="13sp",
+            font_size=sp(13),
             size_hint_y=None,
-            height=40,
+            height=dp(44),
             halign="left",
         )
         self.file_header.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
@@ -458,17 +721,18 @@ class DownloadScreen(Screen):
 
         self.file_box = TextInput(
             text="",
+            hint_text="Aaj ki file abhi khali hai. START dabane par entries yahan aayengi.",
             readonly=False,
             background_color=(0.07, 0.04, 0.13, 1),
             foreground_color=TEXT_LIGHT,
-            font_size="13sp",
+            font_size=sp(13),
         )
         card.add_widget(self.file_box)
 
-        btn_row = BoxLayout(size_hint_y=None, height=42, spacing=8)
-        refresh_btn = NeonButton(text="Refresh", active=True, radius=12, font_size="13sp")
+        btn_row = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))
+        refresh_btn = NeonButton(text="Refresh", active=True, radius=dp(12), font_size=sp(13))
         refresh_btn.bind(on_release=lambda *_: self.load_today_file())
-        save_btn = NeonButton(text="Save File", active=False, radius=12, font_size="13sp")
+        save_btn = NeonButton(text="Save File", active=False, radius=dp(12), font_size=sp(13))
         save_btn.bind(on_release=lambda *_: self.save_today_file())
         btn_row.add_widget(refresh_btn)
         btn_row.add_widget(save_btn)
@@ -502,36 +766,36 @@ class VpnScreen(Screen):
         self.selected_proto = "SOCKS5"
         self.profiles = []
 
-        root = BoxLayout(orientation="vertical", spacing=8, padding=[14, 12, 14, 8])
+        root = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(14), dp(12), dp(14), dp(8)])
         root.add_widget(Label(
             text="Apex Creator VPN",
             bold=True,
-            font_size="19sp",
+            font_size=sp(19),
             color=TEXT_LIGHT,
             size_hint_y=None,
-            height=38,
+            height=dp(38),
             halign="left",
         ))
 
         scroll = ScrollView(do_scroll_x=False)
-        inner = BoxLayout(orientation="vertical", spacing=10, size_hint_y=None)
+        inner = BoxLayout(orientation="vertical", spacing=dp(10), size_hint_y=None)
         inner.bind(minimum_height=inner.setter("height"))
 
-        card = NeonCard(orientation="vertical", padding=12, spacing=8, radius=20, size_hint_y=None)
+        card = NeonCard(orientation="vertical", padding=dp(12), spacing=dp(8), radius=dp(20), size_hint_y=None)
         card.bind(minimum_height=card.setter("height"))
         card.add_widget(Label(
             text="+ Add New Proxy Profile",
             bold=True,
-            font_size="15sp",
+            font_size=sp(15),
             color=TEXT_LIGHT,
             size_hint_y=None,
-            height=28,
+            height=dp(28),
             halign="left",
         ))
 
-        proto_row = BoxLayout(size_hint_y=None, height=38, spacing=8)
-        self.btn_socks5 = NeonButton(text="SOCKS5", active=True, radius=12, font_size="13sp")
-        self.btn_http = NeonButton(text="HTTP", active=False, radius=12, font_size="13sp")
+        proto_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
+        self.btn_socks5 = NeonButton(text="SOCKS5", active=True, radius=dp(12), font_size=sp(13))
+        self.btn_http = NeonButton(text="HTTP", active=False, radius=dp(12), font_size=sp(13))
         self.btn_socks5.bind(on_release=lambda *_: self.set_proto("SOCKS5"))
         self.btn_http.bind(on_release=lambda *_: self.set_proto("HTTP"))
         proto_row.add_widget(self.btn_socks5)
@@ -544,11 +808,11 @@ class VpnScreen(Screen):
                 hint_text=hint,
                 multiline=False,
                 size_hint_y=None,
-                height=38,
+                height=dp(38),
                 background_color=(0.12, 0.06, 0.21, 1),
                 foreground_color=TEXT_LIGHT,
                 cursor_color=PURPLE_GLOW,
-                font_size="13sp",
+                font_size=sp(13),
             )
 
         self.inp_name = _inp("Profile Name")
@@ -557,7 +821,7 @@ class VpnScreen(Screen):
         self.inp_user = _inp("Username (Optional)")
         self.inp_pass = _inp("Password (Optional)")
 
-        hp_row = BoxLayout(size_hint_y=None, height=38, spacing=8)
+        hp_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
         self.inp_host.size_hint_x = 0.65
         self.inp_port.size_hint_x = 0.35
         hp_row.add_widget(self.inp_host)
@@ -568,9 +832,9 @@ class VpnScreen(Screen):
         card.add_widget(self.inp_user)
         card.add_widget(self.inp_pass)
 
-        btn_row = BoxLayout(size_hint_y=None, height=40, spacing=8)
-        ping_btn = NeonButton(text="Test Ping", active=False, radius=12, font_size="13sp")
-        save_btn = NeonButton(text="Save", active=True, radius=12, font_size="13sp")
+        btn_row = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+        ping_btn = NeonButton(text="Test Ping", active=False, radius=dp(12), font_size=sp(13))
+        save_btn = NeonButton(text="Save", active=True, radius=dp(12), font_size=sp(13))
         ping_btn.bind(on_release=lambda *_: self.on_ping())
         save_btn.bind(on_release=lambda *_: self.on_save())
         btn_row.add_widget(ping_btn)
@@ -580,9 +844,9 @@ class VpnScreen(Screen):
         self.status_lbl = Label(
             text="No proxy active.",
             color=TEXT_MUTED,
-            font_size="12sp",
+            font_size=sp(12),
             size_hint_y=None,
-            height=28,
+            height=dp(28),
             halign="left",
         )
         self.status_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
@@ -590,7 +854,7 @@ class VpnScreen(Screen):
 
         inner.add_widget(card)
 
-        self.list_card = NeonCard(orientation="vertical", padding=12, spacing=6, radius=18, size_hint_y=None)
+        self.list_card = NeonCard(orientation="vertical", padding=dp(12), spacing=dp(6), radius=dp(18), size_hint_y=None)
         self.list_card.bind(minimum_height=self.list_card.setter("height"))
         self._render_list()
         inner.add_widget(self.list_card)
@@ -664,28 +928,35 @@ class VpnScreen(Screen):
                 text="+  No Server Profile Added",
                 bold=True,
                 color=TEXT_LIGHT,
-                font_size="14sp",
+                font_size=sp(14),
                 size_hint_y=None,
-                height=30,
+                height=dp(30),
             ))
             self.list_card.add_widget(Label(
                 text="Tap above to add your SOCKS5 proxy server details",
                 color=TEXT_MUTED,
-                font_size="12sp",
+                font_size=sp(12),
                 size_hint_y=None,
-                height=24,
+                height=dp(24),
             ))
             return
         for prof in self.profiles:
-            row = BoxLayout(size_hint_y=None, height=38, spacing=8)
+            row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
             lbl = Label(
                 text="{} ({}) - {}:{}".format(prof["name"], prof["proto"], prof["host"], prof["port"]),
                 color=TEXT_LIGHT,
-                font_size="12sp",
+                font_size=sp(12),
                 halign="left",
             )
             lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
-            use_btn = NeonButton(text="Use", size_hint=(None, None), size=(64, 34), active=True, radius=10, font_size="12sp")
+            use_btn = NeonButton(
+                text="Use",
+                size_hint=(None, None),
+                size=(dp(64), dp(34)),
+                active=True,
+                radius=dp(10),
+                font_size=sp(12),
+            )
             use_btn.bind(on_release=lambda _, p=prof: setattr(
                 self.status_lbl, "text", self._apply_proxy(p["proto"], p["host"], p["port"])
             ))
@@ -697,18 +968,18 @@ class VpnScreen(Screen):
 class ProfileScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        layout = BoxLayout(orientation="vertical", spacing=10, padding=[14, 14, 14, 10])
+        layout = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(14), dp(14), dp(14), dp(10)])
         layout.add_widget(Label(
             text="PROFILE",
             bold=True,
-            font_size="20sp",
+            font_size=sp(20),
             color=TEXT_LIGHT,
             size_hint_y=None,
-            height=40,
+            height=dp(40),
             halign="left",
         ))
-        card = NeonCard(orientation="vertical", padding=14, spacing=8, radius=18)
-        self.info_lbl = Label(text="", color=TEXT_LIGHT, font_size="13sp", halign="left", valign="top")
+        card = NeonCard(orientation="vertical", padding=dp(14), spacing=dp(8), radius=dp(18))
+        self.info_lbl = Label(text="", color=TEXT_LIGHT, font_size=sp(13), halign="left", valign="top")
         self.info_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], val[1])))
         card.add_widget(self.info_lbl)
         layout.add_widget(card)
@@ -725,9 +996,10 @@ class ProfileScreen(Screen):
 class ApexCreatorApp(App):
     def build(self):
         Window.clearcolor = BG_DARK
-        self.webview_ctrl = AndroidWebViewController()
+        Window.bind(on_keyboard=self._on_keyboard)
+        self.webview_ctrl = AndroidWebViewController(on_visibility_change=self._on_webview_vis)
 
-        root = BoxLayout(orientation="vertical")
+        root = BoxLayout(orientation="vertical", size_hint=(1, 1))
         self.sm = ScreenManager()
         self.home_screen = HomeScreen(self.webview_ctrl, self.switch_tab, name="home")
         self.download_screen = DownloadScreen(name="download")
@@ -743,6 +1015,20 @@ class ApexCreatorApp(App):
         root.add_widget(self.sm)
         root.add_widget(self.nav)
         return root
+
+    def _on_keyboard(self, _window, key, *_args):
+        if key == 27:  # Android Back button / gesture
+            if self.webview_ctrl.visible:
+                self.webview_ctrl.go_back_or_close()
+                return True
+            if self.sm.current != "home":
+                self.switch_tab("home")
+                return True
+        return False
+
+    def _on_webview_vis(self, is_vis):
+        if not is_vis and self.home_screen.running:
+            self.home_screen.trigger_off()
 
     def switch_tab(self, tab_name):
         self.sm.current = tab_name
